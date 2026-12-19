@@ -1,0 +1,37 @@
+{
+  "dependencies": {
+    "@fontsource-variable/dm-sans": "^5",
+    "@fontsource-variable/space-grotesk": "^5",
+    "lucide-react": "^0.563.0",
+    "next": "^16",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "name": "relay-crm",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build && node build-pwa.mjs",
+    "start": "http-server out -a 127.0.0.1 -p 4180 -c-1 --silent",
+    "preview": "npm start",
+    "typecheck": "tsc --noEmit",
+    "test": "node tests/smoke.mjs",
+    "test:a11y": "node tests/accessibility.mjs",
+    "test:theme": "node tests/theme.mjs",
+    "test:contrast": "node tests/contrast.mjs",
+    "icons": "node scripts/generate-icons.mjs",
+    "format": "prettier --write src tests scripts next.config.mjs build-pwa.mjs worker.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "axe-core": "^4.14.1",
+    "http-server": "^14",
+    "playwright-core": "1.55",
+    "prettier": "^3.10.3",
+    "sharp": "^0.34.5",
+    "typescript": "^5.9.3"
+  }
+}
