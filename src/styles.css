@@ -430,7 +430,7 @@ aside {
   color: var(--ink);
   min-height: 52px;
 }
-.workspace:hover {
+button.workspace:hover {
   background: var(--menu-hover);
 }
 .workspace strong {

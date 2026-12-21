@@ -15,7 +15,6 @@ import {
   dateText,
   day,
   dueAt,
-  record,
   relativeDate,
   replaceById,
   sources,
@@ -24,6 +23,7 @@ import {
   uid,
   type Lead,
 } from './model'
+import { ApiError, createCrmLead, logCrmLeadActivity, updateCrmLead } from './api'
 import { Badge, Button, ErrorText, Field, FormActions, Modal, Person, Select } from './ui'
 import { LeadPicker } from './leads'
 import { Timeline } from './reports'
@@ -75,8 +75,9 @@ function ScheduleFields({ draft, change }: { draft: Lead; change: Patch }) {
     </>
   )
 }
+
 export function LeadForm({ lead }: { lead?: Lead }) {
-  const { user, team, commit, manager, firm, db } = useApp()
+  const { user, team, commit, manager, firm, db, refreshWorkspace } = useApp()
   const [draft, set] = useState<Lead>(
     () =>
       lead || {
@@ -99,9 +100,11 @@ export function LeadForm({ lead }: { lead?: Lead }) {
   )
   const [show, setShow] = useState(false)
   const [error, err] = useState('')
+  const [saving, setSaving] = useState(false)
   const change: Patch = (p) => set((d) => ({ ...d, ...p }))
   const owners = team.filter((t) => t.active || t.id === draft.owner)
-  function submit(e: FormEvent) {
+
+  async function submit(e: FormEvent) {
     e.preventDefault()
     const clean = {
       ...draft,
@@ -117,6 +120,7 @@ export function LeadForm({ lead }: { lead?: Lead }) {
     if (!/^\+?[\d ()-]+$/.test(clean.phone) || !/^\d{7,15}$/.test(clean.phone.replace(/\D/g, '')))
       return err('Enter a valid phone number with 7 to 15 digits.')
     if (closed(clean.stage)) clean.due = ''
+    else if (!lead && !show) clean.due = ''
     if (show && clean.due && dueAt(clean) <= Date.now())
       return err('Choose a future date and time for the follow-up.')
     if (
@@ -128,36 +132,41 @@ export function LeadForm({ lead }: { lead?: Lead }) {
       )
     )
       return err('A lead with this phone number already exists.')
-    commit(
-      (db) => {
-        replaceById(db.leads, clean)
-        const label = !lead
-          ? 'Added a lead'
-          : lead.stage !== clean.stage
-            ? 'Changed status to ' + clean.stage
-            : 'Updated a lead'
-        record(db, user, label, clean.name, clean.id)
-        if (lead && lead.owner !== clean.owner)
-          record(
-            db,
-            user,
-            'Reassigned a lead',
-            clean.name + ' to ' + db.users.find((u) => u.id === clean.owner)?.name,
-            clean.id,
-          )
-        if (show && clean.due)
-          record(
-            db,
-            user,
-            'Scheduled a follow-up',
-            clean.name + ' · ' + dateText(clean.due) + ' at ' + timeText(clean.time),
-            clean.id,
-          )
-      },
-      lead ? 'Lead updated' : 'Lead added',
-      lead ? { type: 'lead', id: clean.id } : null,
-    )
+
+    err('')
+    setSaving(true)
+    try {
+      const payload = {
+        name: clean.name,
+        company: clean.company,
+        phone: clean.phone,
+        email: clean.email,
+        source: clean.source,
+        stage: clean.stage,
+        ownerId: clean.owner,
+        notes: clean.notes,
+        due: clean.due,
+        time: clean.time,
+        channel: clean.channel,
+        reminder: clean.reminder,
+      }
+      const saved = lead ? await updateCrmLead(lead.id, payload) : await createCrmLead(payload)
+      const normalized = { ...saved, firm: saved.firm || user.firm }
+      commit(
+        (next) => {
+          replaceById(next.leads, normalized)
+        },
+        lead ? 'Lead updated' : 'Lead added',
+        lead ? { type: 'lead', id: normalized.id } : null,
+      )
+      void refreshWorkspace()
+    } catch (e) {
+      err(e instanceof ApiError ? e.message : 'Unable to save lead.')
+    } finally {
+      setSaving(false)
+    }
   }
+
   return (
     <Modal
       title={lead ? 'Edit lead' : 'Add lead'}
@@ -265,24 +274,35 @@ export function LeadForm({ lead }: { lead?: Lead }) {
           )}
           <ErrorText error={error} />
         </div>
-        <FormActions ok={lead ? 'Save changes' : 'Add lead'} />
+        <FormActions ok={saving ? 'Saving…' : lead ? 'Save changes' : 'Add lead'} disabled={saving} />
       </form>
     </Modal>
   )
 }
+
 export function LeadDetails({ lead: l }: { lead: Lead }) {
-  const { open, who, events, user, commit } = useApp()
+  const { open, who, events, user, commit, toast, refreshWorkspace } = useApp()
   const id = l.id
+
   function update(stage: string) {
-    const save = () =>
-      commit(
-        (db) => {
-          replaceById(db.leads, { ...l, stage, due: closed(stage) ? '' : l.due })
-          record(db, user, 'Changed status to ' + stage, l.name, id)
-        },
-        'Status updated',
-        { type: 'lead', id },
-      )
+    const save = async () => {
+      try {
+        const saved = await updateCrmLead(id, {
+          stage,
+          due: closed(stage) ? '' : l.due,
+        })
+        commit(
+          (db) => {
+            replaceById(db.leads, { ...saved, firm: saved.firm || user.firm })
+          },
+          'Status updated',
+          { type: 'lead', id },
+        )
+        void refreshWorkspace()
+      } catch (e) {
+        toast(e instanceof ApiError ? e.message : 'Unable to update status.', true)
+      }
+    }
     if (closed(stage))
       open({
         type: 'confirm',
@@ -296,8 +316,9 @@ export function LeadDetails({ lead: l }: { lead: Lead }) {
         ok: 'Confirm',
         run: save,
       })
-    else save()
+    else void save()
   }
+
   return (
     <Modal title="Lead details" big>
       <div className="modalBody stack">
@@ -387,40 +408,56 @@ export function LeadDetails({ lead: l }: { lead: Lead }) {
     </Modal>
   )
 }
+
 export function Schedule({ lead }: { lead?: Lead }) {
-  const { commit, user, open } = useApp()
+  const { commit, user, open, refreshWorkspace } = useApp()
   const [draft, set] = useState<Lead | undefined>(() =>
     lead ? { ...lead, due: lead.due && dueAt(lead) > Date.now() ? lead.due : day(1) } : undefined,
   )
   const [error, err] = useState('')
+  const [saving, setSaving] = useState(false)
+
   if (!lead || !draft)
     return (
       <Modal title="Schedule follow-up" sub="Choose an open lead.">
         <LeadPicker choose={(l) => open({ type: 'schedule', id: l.id })} />
       </Modal>
     )
-  function save(next: Lead) {
-    if (next.due && dueAt(next) <= Date.now()) return err('Choose a date and time in the future.')
-    commit(
-      (db) => {
-        replaceById(db.leads, next)
-        record(
-          db,
-          user,
-          next.due ? 'Scheduled a follow-up' : 'Cancelled a follow-up',
-          next.name + (next.due ? ' · ' + dateText(next.due) + ' at ' + timeText(next.time) : ''),
-          next.id,
-        )
-      },
-      next.due ? 'Follow-up scheduled' : 'Follow-up cancelled',
-    )
+
+  async function save(next: Lead) {
+    if (next.due && dueAt(next) <= Date.now()) {
+      err('Choose a date and time in the future.')
+      return
+    }
+    err('')
+    setSaving(true)
+    try {
+      const saved = await updateCrmLead(next.id, {
+        due: next.due,
+        time: next.time,
+        channel: next.channel,
+        reminder: next.reminder,
+      })
+      commit(
+        (db) => {
+          replaceById(db.leads, { ...saved, firm: saved.firm || user.firm })
+        },
+        next.due ? 'Follow-up scheduled' : 'Follow-up cancelled',
+      )
+      void refreshWorkspace()
+    } catch (e) {
+      err(e instanceof ApiError ? e.message : 'Unable to save follow-up.')
+    } finally {
+      setSaving(false)
+    }
   }
+
   return (
     <Modal title={lead.due ? 'Reschedule follow-up' : 'Schedule follow-up'} sub={lead.name}>
       <form
         onSubmit={(e) => {
           e.preventDefault()
-          save(draft)
+          void save(draft)
         }}
       >
         <div className="formGrid modalBody">
@@ -446,11 +483,12 @@ export function Schedule({ lead }: { lead?: Lead }) {
           )}
           <ErrorText error={error} />
         </div>
-        <FormActions ok="Save follow-up" />
+        <FormActions ok={saving ? 'Saving…' : 'Save follow-up'} disabled={saving} />
       </form>
     </Modal>
   )
 }
+
 export function Contact({
   lead,
   complete,
@@ -460,54 +498,53 @@ export function Contact({
   complete: boolean
   initial?: string
 }) {
-  const { commit, user } = useApp()
+  const { commit, user, refreshWorkspace } = useApp()
   const [channel, setChannel] = useState(complete ? lead.channel : initial || 'Phone call')
-  const [note, setNote] = useState(''),
-    [stage, setStage] = useState(lead.stage)
+  const [note, setNote] = useState('')
+  const [stage, setStage] = useState(lead.stage)
   const [done, setDone] = useState(complete)
-  const [again, setAgain] = useState(false),
-    [draft, set] = useState({ ...lead, due: day(1) })
+  const [again, setAgain] = useState(false)
+  const [draft, set] = useState({ ...lead, due: day(1) })
   const [error, err] = useState('')
-  function submit(e: FormEvent) {
+  const [saving, setSaving] = useState(false)
+
+  async function submit(e: FormEvent) {
     e.preventDefault()
     const next = again && !closed(stage)
     if (!complete && !note.trim()) return err('Add a message or an activity note.')
     if (next && dueAt(draft) <= Date.now()) return err('Choose a future follow-up time.')
-    commit(
-      (db) => {
-        const updated = {
-          ...(next ? draft : lead),
-          stage,
-          due: next ? draft.due : done || closed(stage) ? '' : lead.due,
-        }
-        replaceById(db.leads, updated)
-        const action = done
-          ? 'Completed a follow-up'
-          : channel === 'WhatsApp'
-            ? 'Sent a WhatsApp message'
-            : channel === 'Phone call'
-              ? 'Logged a phone call'
-              : 'Logged ' + channel.toLowerCase()
-        record(
-          db,
-          user,
-          action,
-          lead.name + ' · ' + (done ? channel + ' · ' : '') + (note.trim() || stage),
-          lead.id,
-        )
-        if (stage !== lead.stage) record(db, user, 'Changed status to ' + stage, lead.name, lead.id)
-        if (next)
-          record(
-            db,
-            user,
-            'Scheduled a follow-up',
-            lead.name + ' · ' + dateText(draft.due) + ' at ' + timeText(draft.time),
-            lead.id,
-          )
-      },
-      done ? 'Follow-up completed' : channel === 'WhatsApp' ? 'Demo message saved' : 'Activity logged',
-    )
+    err('')
+    setSaving(true)
+    try {
+      const res = await logCrmLeadActivity(lead.id, {
+        channel,
+        stage,
+        note: note.trim(),
+        completeFollowUp: done,
+        nextFollowUp: next
+          ? {
+              due: draft.due,
+              time: draft.time,
+              channel: draft.channel,
+              reminder: draft.reminder,
+            }
+          : null,
+      })
+      commit(
+        (db) => {
+          replaceById(db.leads, { ...res.lead, firm: res.lead.firm || user.firm })
+          if (res.event) db.events.unshift({ ...res.event, firm: res.event.firm || user.firm })
+        },
+        done ? 'Follow-up completed' : channel === 'WhatsApp' ? 'Message logged' : 'Activity logged',
+      )
+      void refreshWorkspace()
+    } catch (e) {
+      err(e instanceof ApiError ? e.message : 'Unable to save activity.')
+    } finally {
+      setSaving(false)
+    }
   }
+
   return (
     <Modal
       title={
@@ -542,11 +579,7 @@ export function Contact({
               rows={4}
             />
           </Field>
-          {!complete && (
-            <p className="wide">
-              Demo mode saves this activity locally. No call or message will be sent.
-            </p>
-          )}
+          {!complete && <p className="wide">Logs this conversation in your lead activity timeline.</p>}
           {!complete && lead.due && !closed(stage) && (
             <label className="check wide">
               <input type="checkbox" checked={done} onChange={(e) => setDone(e.target.checked)} /> Mark
@@ -571,12 +604,15 @@ export function Contact({
         </div>
         <FormActions
           ok={
-            complete
-              ? 'Complete follow-up'
-              : channel === 'WhatsApp'
-                ? 'Send demo message'
-                : 'Save activity'
+            saving
+              ? 'Saving…'
+              : complete
+                ? 'Complete follow-up'
+                : channel === 'WhatsApp'
+                  ? 'Log message'
+                  : 'Save activity'
           }
+          disabled={saving}
         />
       </form>
     </Modal>

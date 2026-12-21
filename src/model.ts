@@ -20,6 +20,10 @@ export interface Firm {
   managers: number
   sales: number
   created: string
+  managersUsed?: number
+  salesUsed?: number
+  monthlyPlanInr?: number
+  owner?: User
 }
 export interface User {
   id: string
@@ -30,6 +34,7 @@ export interface User {
   manager: string
   active: boolean
   photo?: number
+  avatarUrl?: string
   reminders?: boolean
 }
 export interface Lead {
@@ -53,6 +58,7 @@ export interface Entry {
   id: string
   firm: string
   actor: string
+  actorName?: string
   lead?: string
   action: string
   note: string
@@ -78,12 +84,16 @@ export function day(n = 0, base = new Date()) {
   d.setDate(d.getDate() + n)
   return short(d)
 }
-export const dateText = (s: string, year = false) =>
-  new Date(s + 'T12:00:00').toLocaleDateString('en-GB', {
+export const dateText = (s: string, year = false) => {
+  const iso = s.includes('T') ? s : s + 'T12:00:00'
+  const parsed = new Date(iso)
+  if (Number.isNaN(parsed.getTime())) return s
+  return parsed.toLocaleDateString('en-GB', {
     day: 'numeric',
     month: 'short',
     year: year ? 'numeric' : undefined,
   })
+}
 export const relativeDate = (s: string) =>
   s === day()
     ? 'Today'
@@ -97,7 +107,10 @@ export const timeText = (s: string) =>
 export const dueAt = (lead: Lead) => new Date(lead.due + 'T' + lead.time).getTime()
 export const closed = (stage: string) => stage === 'Converted' || stage === 'Lost'
 export const rupees = (n: number) => '₹' + n.toLocaleString('en-IN')
-export const cost = (firm: Firm) => firm.managers * 5000 + firm.sales * 2000
+export const cost = (firm: Firm) =>
+  typeof firm.monthlyPlanInr === 'number'
+    ? firm.monthlyPlanInr
+    : firm.managers * 5000 + firm.sales * 2000
 export const ratio = (a: number, b: number) => (b ? Math.round((a * 1000) / b) / 10 : 0)
 export const stats = (leads: Lead[]) => {
   const won = leads.filter((l) => l.stage === 'Converted').length

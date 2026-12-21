@@ -1,18 +1,8 @@
 import { useState, type FormEvent } from 'react'
 import { ChevronRight, Plus, SquarePen, UserRoundCheck, UserRoundX } from 'lucide-react'
 import { useApp } from './context'
-import {
-  cost,
-  record,
-  replaceById,
-  rupees,
-  stats,
-  uid,
-  type Data,
-  type Firm,
-  type Role,
-  type User,
-} from './model'
+import { cost, rupees, stats, uid, type Data, type Firm, type Role, type User } from './model'
+import { ApiError, createCrmTeamMember, setCrmTeamMemberAccess, updateCrmTeamMember } from './api'
 import {
   Badge,
   Button,
@@ -29,15 +19,24 @@ import {
   type Option,
 } from './ui'
 
-export function usage(db: Data, id: string, role: Role) {
-  return db.users.filter((u) => u.firm === id && u.role === role && u.active).length
+export function usage(db: Data, id: string, role: Role, firmObj?: Firm) {
+  const localMembers = db.users.filter(
+    (u) => u.firm === id && (u.role === 'Manager' || u.role === 'Sales Executive'),
+  )
+  if (localMembers.length > 0) {
+    return db.users.filter((u) => u.firm === id && u.role === role && u.active).length
+  }
+  const f = firmObj || db.firms.find((row) => row.id === id)
+  if (role === 'Manager' && typeof f?.managersUsed === 'number') return f.managersUsed
+  if (role === 'Sales Executive' && typeof f?.salesUsed === 'number') return f.salesUsed
+  return 0
 }
 export function Capacity({ org }: { org: Firm }) {
   const { db } = useApp()
   return (
     <div className="capacity">
       {(['Manager', 'Sales Executive'] as const).map((r) => {
-        const n = usage(db, org.id, r),
+        const n = usage(db, org.id, r, org),
           max = r === 'Manager' ? org.managers : org.sales
         return (
           <div key={r}>
@@ -169,15 +168,16 @@ export function Team() {
   )
 }
 export function MemberDetails({ member: m }: { member: User }) {
-  const { firm, org, team, leads, go, user, who, open, commit, db } = useApp()
+  const { firm, org, team, leads, go, who, open, toast, refreshWorkspace, db } = useApp()
   const reps = team.filter((t) => t.manager === m.id)
   const own = leads.filter((l) => l.owner === m.id)
   const [total, won, pending, converted] = stats(
     leads.filter((l) => l.owner === m.id || who(l.owner)?.manager === m.id),
   )
   const max = m.role === 'Manager' ? org!.managers : org!.sales
-  const full = !m.active && usage(db, m.firm, m.role) >= max
+  const full = !m.active && usage(db, m.firm, m.role, org) >= max
   function toggle() {
+    const nextActive = !m.active
     open({
       type: 'confirm',
       title: m.active ? 'Deactivate member?' : 'Reactivate member?',
@@ -188,19 +188,16 @@ export function MemberDetails({ member: m }: { member: User }) {
         : 'Restore access for ' + m.name + ' and use one seat.',
       ok: m.active ? 'Deactivate' : 'Reactivate',
       danger: m.active,
-      run: () =>
-        commit((next) => {
-          replaceById(next.users, { ...m, active: !m.active })
-          if (m.active) {
-            next.users.forEach((u) => {
-              if (u.manager === m.id) u.manager = ''
-            })
-            next.leads.forEach((l) => {
-              if (l.owner === m.id) l.owner = user.id
-            })
-          }
-          record(next, user, m.active ? 'Deactivated a member' : 'Reactivated a member', m.name)
-        }, 'Member access updated'),
+      run: async () => {
+        try {
+          await setCrmTeamMemberAccess(m.id, nextActive)
+          await refreshWorkspace()
+          open(null)
+          toast('Member access updated')
+        } catch (e) {
+          toast(e instanceof ApiError ? e.message : 'Unable to update member access.', true)
+        }
+      },
     })
   }
   return (
@@ -273,7 +270,7 @@ export function MemberDetails({ member: m }: { member: User }) {
   )
 }
 export function MemberForm({ member }: { member?: User }) {
-  const { db, team, org, user, commit } = useApp()
+  const { db, team, org, user, open, toast, refreshWorkspace } = useApp()
   const [draft, set] = useState<User>(
     () =>
       member || {
@@ -287,30 +284,44 @@ export function MemberForm({ member }: { member?: User }) {
       },
   )
   const [error, err] = useState('')
+  const [saving, setSaving] = useState(false)
   const managers = team.filter((t) => t.role === 'Manager' && t.active)
   const max = draft.role === 'Manager' ? org!.managers : org!.sales
-  const available = max - usage(db, user.firm, draft.role)
-  function submit(e: FormEvent) {
+  const available = max - usage(db, user.firm, draft.role, org)
+  async function submit(e: FormEvent) {
     e.preventDefault()
-    const m = { ...draft, name: draft.name.trim(), email: draft.email.trim().toLowerCase() }
-    if (m.name.length < 2) return err('Enter a full name.')
-    if (m.manager && !managers.some((t) => t.id === m.manager))
+    const cleanName = draft.name.trim()
+    const cleanEmail = draft.email.trim().toLowerCase()
+    if (cleanName.length < 2) return err('Enter a full name.')
+    if (draft.manager && !managers.some((t) => t.id === draft.manager))
       return err('Select an active manager or choose Direct to firm.')
-    if (db.users.some((t) => t.id !== m.id && t.email.toLowerCase() === m.email))
-      return err('This email is already in use.')
     if (!member && available < 1) return err('All seats for this role are in use.')
-    commit(
-      (next) => {
-        replaceById(next.users, m)
-        record(
-          next,
-          user,
-          member ? 'Updated a team member' : 'Added a team member',
-          m.name + ' · ' + m.role,
-        )
-      },
-      member ? 'Member updated' : 'Member added',
-    )
+    err('')
+    setSaving(true)
+    try {
+      if (member) {
+        await updateCrmTeamMember(member.id, {
+          name: cleanName,
+          email: cleanEmail,
+          role: draft.role,
+          managerId: draft.role === 'Sales Executive' ? draft.manager : '',
+        })
+      } else {
+        await createCrmTeamMember({
+          name: cleanName,
+          email: cleanEmail,
+          role: draft.role,
+          managerId: draft.role === 'Sales Executive' ? draft.manager : '',
+        })
+      }
+      await refreshWorkspace()
+      open(null)
+      toast(member ? 'Member updated' : 'Member added')
+    } catch (e) {
+      err(e instanceof ApiError ? e.message : 'Unable to save team member.')
+    } finally {
+      setSaving(false)
+    }
   }
   return (
     <Modal title={member ? 'Edit member' : 'Add team member'} sub={org!.name}>
@@ -371,7 +382,10 @@ export function MemberForm({ member }: { member?: User }) {
             }
           />
         </div>
-        <FormActions ok={member ? 'Save changes' : 'Add member'} disabled={!member && available < 1} />
+        <FormActions
+          ok={saving ? 'Saving…' : member ? 'Save changes' : 'Add member'}
+          disabled={saving || (!member && available < 1)}
+        />
       </form>
     </Modal>
   )

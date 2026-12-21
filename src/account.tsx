@@ -1,31 +1,46 @@
-import { useState, type FormEvent } from 'react'
 import {
+  useEffect,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type FormEvent,
+  type KeyboardEvent,
+} from 'react'
+import {
+  ArrowLeft,
   ArrowRight,
-  ArrowRightLeft,
   Bell,
-  Building2,
-  Check,
   ChevronRight,
   Download,
+  LockKeyhole,
   LogOut,
+  Mail,
   Search,
-  ShieldCheck,
-  UserRound,
-  UsersRound,
 } from 'lucide-react'
-import {
-  available,
-  day,
-  dueAt,
-  record,
-  relativeDate,
-  replaceById,
-  roles,
-  timeText,
-  type Role,
-} from './model'
+import { day, dueAt, relativeDate, timeText, type Firm } from './model'
 import { useApp } from './context'
-import { Button, Empty, ErrorText, Field, Heading, Logo, Modal, Person, SearchBox, Select } from './ui'
+import {
+  ApiError,
+  fetchAdminFirms,
+  fetchAdminNotifications,
+  requestOtp,
+  resendOtp,
+  updateMyProfile,
+  verifyMyEmailChange,
+  verifyOtp,
+} from './api'
+import {
+  Button,
+  Empty,
+  ErrorText,
+  Field,
+  FormActions,
+  Heading,
+  Logo,
+  Modal,
+  Person,
+  SearchBox,
+} from './ui'
 import { Capacity } from './team'
 import { ThemeSettings, ThemeToggle } from './appearance'
 
@@ -39,6 +54,7 @@ if (typeof window !== 'undefined')
     e.preventDefault()
     installPrompt = e as InstallPrompt
   })
+
 export function Install() {
   const { toast } = useApp()
   const [ready, setReady] = useState(!!installPrompt)
@@ -71,139 +87,373 @@ export function Install() {
               <h3>Android</h3>
               <p>In Chrome, open the browser menu and choose Install app or Add to Home screen.</p>
             </div>
-            <p>Use a secure HTTPS address or localhost. Demo data is local to each browser’s storage.</p>
+            <p>Use a secure HTTPS address or localhost to install Relay on your device.</p>
           </>
         )}
       </div>
     </Modal>
   )
 }
-const roleIcons = [ShieldCheck, Building2, UsersRound, UserRound]
-export function AccountPicker({
-  login = false,
-  error: initial = '',
+
+export function OtpDigitsInput({
+  digits,
+  setDigits,
+  onClearError,
+  autoFocus = false,
+  labelId = 'otp-group-label',
 }: {
-  login?: boolean
-  error?: string
+  digits: string[]
+  setDigits: React.Dispatch<React.SetStateAction<string[]>>
+  onClearError?: () => void
+  autoFocus?: boolean
+  labelId?: string
 }) {
-  const { db, user, signin, open } = useApp()
-  const [role, setRole] = useState<Role>(user?.role || 'Firm')
-  const [firm, setFirm] = useState(user?.firm || db.firms.find((f) => f.active)?.id || '')
-  const [selected, pick] = useState(user?.id || ''),
-    [error, err] = useState(initial),
-    [busy, set] = useState(false)
-  const accounts = db.users.filter((u) => u.role === role && (role === 'Super Admin' || u.firm === firm))
-  const account =
-    accounts.find((u) => u.id === selected) || accounts.find((u) => u.active) || accounts[0]
-  const org = db.firms.find((f) => f.id === firm)
-  async function enter() {
-    if (!account) return
-    set(true)
-    try {
-      if (await signin(account.id)) open(null)
-      else err('Already logged in. Log out of the other window or select another account.')
-    } catch {
-      err('Cannot access local storage. Enable site data and try again.')
-    } finally {
-      set(false)
+  const otpRefs = useRef<(HTMLInputElement | null)[]>([])
+
+  useEffect(() => {
+    if (autoFocus) otpRefs.current[0]?.focus()
+  }, [autoFocus])
+
+  function handleDigitChange(index: number, raw: string) {
+    const clean = raw.replace(/\D/g, '')
+    onClearError?.()
+    if (!clean) {
+      setDigits((prev) => {
+        const next = [...prev]
+        next[index] = ''
+        return next
+      })
+      return
+    }
+    if (clean.length > 1) {
+      setDigits((prev) => {
+        const next = [...prev]
+        for (let i = 0; i < clean.length && index + i < 6; i++) {
+          next[index + i] = clean[i]
+        }
+        return next
+      })
+      otpRefs.current[Math.min(5, index + clean.length - 1)]?.focus()
+      return
+    }
+    setDigits((prev) => {
+      const next = [...prev]
+      next[index] = clean
+      return next
+    })
+    if (index < 5) otpRefs.current[index + 1]?.focus()
+  }
+
+  function handleDigitKeyDown(index: number, e: KeyboardEvent<HTMLInputElement>) {
+    if (e.key === 'Backspace') {
+      if (digits[index]) {
+        setDigits((prev) => {
+          const next = [...prev]
+          next[index] = ''
+          return next
+        })
+      } else if (index > 0) {
+        e.preventDefault()
+        setDigits((prev) => {
+          const next = [...prev]
+          next[index - 1] = ''
+          return next
+        })
+        otpRefs.current[index - 1]?.focus()
+      }
+      onClearError?.()
+    } else if (e.key === 'ArrowLeft' && index > 0) {
+      e.preventDefault()
+      otpRefs.current[index - 1]?.focus()
+    } else if (e.key === 'ArrowRight' && index < 5) {
+      e.preventDefault()
+      otpRefs.current[index + 1]?.focus()
     }
   }
-  const body = (
-    <div className="modalBody stack">
-      <div className="roleGrid">
-        {roles.map((r, i) => {
-          const Icon = roleIcons[i]
-          return (
-            <button
-              key={r}
-              aria-pressed={role === r}
-              onClick={() => {
-                setRole(r)
-                pick('')
-                err('')
-              }}
-            >
-              <Icon size={18} />
-              {r}
-              {r === role && <Check size={15} />}
-            </button>
-          )
-        })}
-      </div>
-      {role !== 'Super Admin' && (
-        <Field title="Firm">
-          <Select
-            label="Firm"
-            value={firm}
-            set={(id) => {
-              setFirm(id)
-              pick('')
-              err('')
-            }}
-            options={db.firms.map((f) => [f.id, f.name + (f.active ? '' : ' (suspended)')])}
-          />
-        </Field>
-      )}
-      {account && (
-        <Field title="Demo account">
-          <Select
-            label="Demo account"
-            value={account.id}
-            set={(id) => {
-              pick(id)
-              err('')
-            }}
-            options={accounts.map((u) => [u.id, u.name + (u.active ? '' : ' (inactive)')])}
-          />
-        </Field>
-      )}
-      {account && <Person user={account} sub={account.email} />}
-      <ErrorText
-        error={
-          error ||
-          (role !== 'Super Admin' && !org?.active
-            ? 'Access to this firm is suspended.'
-            : !account
-              ? 'No accounts for this role at this firm.'
-              : !account.active
-                ? 'This account is inactive.'
-                : '')
-        }
-      />
-      <Button disabled={busy || !account || !available(db, account)} variant="primary" onClick={enter}>
-        {login ? 'Sign in' : 'Switch role'}
-        <ArrowRight size={16} />
-      </Button>
+
+  function handleOtpPaste(e: ClipboardEvent<HTMLInputElement>) {
+    const pasted = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6)
+    if (!pasted) return
+    e.preventDefault()
+    onClearError?.()
+    const next = ['', '', '', '', '', '']
+    for (let i = 0; i < pasted.length; i++) next[i] = pasted[i]
+    setDigits(next)
+    otpRefs.current[Math.min(5, pasted.length - 1)]?.focus()
+  }
+
+  return (
+    <div className="otpGrid" role="group" aria-labelledby={labelId}>
+      {digits.map((digit, i) => (
+        <input
+          key={i}
+          ref={(el) => {
+            otpRefs.current[i] = el
+          }}
+          className="otpInput"
+          data-filled={digit ? 'true' : undefined}
+          type="text"
+          inputMode="numeric"
+          pattern="[0-9]*"
+          autoComplete={i === 0 ? 'one-time-code' : 'off'}
+          aria-label={`Digit ${i + 1} of 6`}
+          value={digit}
+          onChange={(e) => handleDigitChange(i, e.target.value)}
+          onKeyDown={(e) => handleDigitKeyDown(i, e)}
+          onPaste={handleOtpPaste}
+          onFocus={(e) => e.currentTarget.select()}
+        />
+      ))}
     </div>
   )
-  return login ? (
+}
+
+export function SignIn({ error: initial = '' }: { error?: string }) {
+  const { establishSession, go, toast } = useApp()
+  const [step, setStep] = useState<'email' | 'otp'>('email')
+  const [email, setEmail] = useState('')
+  const [digits, setDigits] = useState<string[]>(['', '', '', '', '', ''])
+  const [error, err] = useState(initial)
+  const [busy, setBusy] = useState(false)
+  const [cooldown, setCooldown] = useState(0)
+  const [sessionConflict, setSessionConflict] = useState(false)
+  const emailRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (cooldown <= 0) return
+    const timer = window.setTimeout(() => setCooldown((c) => c - 1), 1000)
+    return () => window.clearTimeout(timer)
+  }, [cooldown])
+
+  const normalized = email.trim().toLowerCase()
+  const code = digits.join('')
+
+  async function handleRequestOtp(e: FormEvent) {
+    e.preventDefault()
+    if (!/^\S+@\S+\.\S+$/.test(normalized)) {
+      err('Enter a valid work email address.')
+      return
+    }
+    setBusy(true)
+    err('')
+    setSessionConflict(false)
+    try {
+      const res = await requestOtp(normalized)
+      setDigits(['', '', '', '', '', ''])
+      setStep('otp')
+      setCooldown(res.resendCooldownSeconds ?? 30)
+    } catch (e) {
+      if (e instanceof ApiError) {
+        err(e.message)
+      } else {
+        err('Unable to send verification code. Try again.')
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function backToEmail() {
+    setStep('email')
+    setDigits(['', '', '', '', '', ''])
+    setSessionConflict(false)
+    err('')
+    queueMicrotask(() => emailRef.current?.focus())
+  }
+
+  async function submitOtp(forceReplace = false) {
+    if (code.length < 6) {
+      err('Enter the 6-digit verification code.')
+      return
+    }
+    setBusy(true)
+    err('')
+    try {
+      const session = await verifyOtp(normalized, code, forceReplace)
+      setSessionConflict(false)
+      establishSession(session)
+      go('Dashboard')
+      toast('Signed in as ' + session.user.name)
+    } catch (e) {
+      if (e instanceof ApiError) {
+        if (e.code === 'SESSION_ALREADY_ACTIVE') {
+          setSessionConflict(true)
+          err(e.message)
+        } else if (e.code === 'OTP_MAX_ATTEMPTS') {
+          setDigits(['', '', '', '', '', ''])
+          setCooldown(0)
+          setSessionConflict(false)
+          err(e.message)
+        } else {
+          setSessionConflict(false)
+          err(e.message)
+        }
+      } else {
+        err('Unable to verify code. Please try again.')
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleVerifyOtp(e: FormEvent) {
+    e.preventDefault()
+    await submitOtp(false)
+  }
+
+  async function handleResendOtp() {
+    if (cooldown > 0 || busy) return
+    setBusy(true)
+    err('')
+    setSessionConflict(false)
+    try {
+      const res = await resendOtp(normalized)
+      setDigits(['', '', '', '', '', ''])
+      setCooldown(res.resendCooldownSeconds ?? 30)
+      toast('Verification code sent to ' + normalized)
+    } catch (e) {
+      err(e instanceof ApiError ? e.message : 'Could not resend verification code.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
     <main className="login">
-      <section className="card">
+      <section className="card loginCard">
         <div className="between">
           <Logo />
           <ThemeToggle />
         </div>
-        <h1>Sign in to Relay</h1>
-        <p>Choose a role and demo account.</p>
-        {body}
+        {step === 'email' ? (
+          <>
+            <h1>Sign in to Relay</h1>
+            <p>Enter your work email to receive a one-time verification code.</p>
+            <form className="modalBody stack" onSubmit={handleRequestOtp}>
+              <Field title="Work email">
+                <div className="inputIcon">
+                  <Mail size={17} />
+                  <input
+                    ref={emailRef}
+                    type="email"
+                    required
+                    autoComplete="email"
+                    placeholder="name@company.com"
+                    value={email}
+                    onChange={(e) => {
+                      setEmail(e.target.value)
+                      err('')
+                    }}
+                  />
+                </div>
+              </Field>
+              <ErrorText error={error} />
+              <Button type="submit" variant="primary" disabled={busy || !email.trim()}>
+                {busy ? 'Sending code…' : 'Continue with email'}
+                {!busy && <ArrowRight size={16} />}
+              </Button>
+              <p className="loginFoot">
+                <LockKeyhole size={14} />
+                <span>Passwordless sign-in with single-use email OTP verification.</span>
+              </p>
+            </form>
+          </>
+        ) : (
+          <>
+            <h1>Check your email</h1>
+            <p>
+              We sent a 6-digit verification code to{' '}
+              <strong className="loginTarget">{normalized}</strong>.
+            </p>
+            <form className="modalBody stack" onSubmit={handleVerifyOtp}>
+              <div className="field">
+                <div className="between">
+                  <span id="otp-group-label">Verification code</span>
+                  <button type="button" className="link" onClick={backToEmail}>
+                    Change email
+                  </button>
+                </div>
+                <OtpDigitsInput
+                  digits={digits}
+                  setDigits={setDigits}
+                  autoFocus
+                  onClearError={() => {
+                    err('')
+                    setSessionConflict(false)
+                  }}
+                />
+              </div>
+              <ErrorText error={error} />
+              {sessionConflict ? (
+                <Button
+                  type="button"
+                  variant="primary"
+                  disabled={busy || code.length < 6}
+                  onClick={() => void submitOtp(true)}
+                >
+                  {busy ? 'Replacing session…' : 'Replace other session & sign in'}
+                  {!busy && <ArrowRight size={16} />}
+                </Button>
+              ) : (
+                <Button type="submit" variant="primary" disabled={busy || code.length < 6}>
+                  {busy ? 'Verifying…' : 'Verify & sign in'}
+                  {!busy && <ArrowRight size={16} />}
+                </Button>
+              )}
+              <div className="between loginMeta">
+                <button type="button" className="link" onClick={backToEmail}>
+                  <ArrowLeft size={15} />
+                  Back to email
+                </button>
+                {cooldown > 0 ? (
+                  <span className="resendTimer">Resend code in {cooldown}s</span>
+                ) : (
+                  <button type="button" className="link" disabled={busy} onClick={handleResendOtp}>
+                    Resend code
+                  </button>
+                )}
+              </div>
+            </form>
+          </>
+        )}
       </section>
     </main>
-  ) : (
-    <Modal title="Switch role" sub="Explore Relay as another demo user.">
-      {body}
-    </Modal>
   )
 }
+
 export function GlobalSearch() {
-  const { admin, db, leads, user, team, open, pages, go } = useApp()
+  const { admin, db, leads, user, team, open, pages, go, syncFirms } = useApp()
   const [query, set] = useState('')
+  const [remoteFirms, setRemoteFirms] = useState<Firm[] | null>(null)
+
+  useEffect(() => {
+    if (!admin) return
+    let active = true
+    const timer = window.setTimeout(() => {
+      fetchAdminFirms({ query: query.trim() || undefined, limit: 8 })
+        .then((res) => {
+          if (!active) return
+          setRemoteFirms(res.items)
+          syncFirms(res.items)
+        })
+        .catch(() => {})
+    }, 160)
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [admin, query, syncFirms])
+
   const match = (s: string) =>
     s.toLowerCase().replaceAll(' ', '').includes(query.trim().toLowerCase().replaceAll(' ', ''))
+
+  const firmCandidates = admin ? (remoteFirms ?? db.firms.filter((f) => match(f.name))) : []
+
   const results = [
     ...pages.filter(match).map((page) => ({ name: page, sub: 'Go to page', run: () => go(page) })),
     ...(admin
-      ? db.firms
-          .filter((f) => match(f.name))
+      ? firmCandidates
+          .filter((f) => !query.trim() || match(f.name))
           .map((f) => ({ name: f.name, sub: 'Firm', run: () => open({ type: 'firm', id: f.id }) }))
       : []),
     ...team
@@ -218,6 +468,7 @@ export function GlobalSearch() {
         run: () => open({ type: 'lead', id: l.id }),
       })),
   ].slice(0, 12)
+
   return (
     <Modal title="Search">
       <div
@@ -246,27 +497,63 @@ export function GlobalSearch() {
     </Modal>
   )
 }
+
 export function useAlerts() {
-  const { user, leads, events, now, admin } = useApp()
+  const { user, leads, events, now, admin, adminAlerts } = useApp()
+  if (admin) {
+    return {
+      key: 'relay-seen-' + user.id,
+      due: [],
+      recent: adminAlerts.events.slice(0, 5),
+      unread: adminAlerts.unread,
+    }
+  }
   const due =
     user.reminders === false
       ? []
       : leads
           .filter((l) => l.due && l.reminder >= 0 && dueAt(l) - l.reminder * 60000 <= now)
           .sort((a, b) => dueAt(b) - dueAt(a))
-  const recent = events.filter((e) => admin || e.actor !== user.id).slice(0, 5)
+  const sourceEvents = adminAlerts.events.length ? adminAlerts.events : events
+  const recent = sourceEvents.filter((e) => e.actor !== user.id).slice(0, 5)
   const key = 'relay-seen-' + user.id
-  const last = Number(localStorage.getItem(key))
+  const last = typeof window !== 'undefined' ? Number(localStorage.getItem(key)) : 0
   return {
     key,
     due,
     recent,
-    unread: due.some((l) => dueAt(l) - l.reminder * 60000 > last) || recent.some((e) => e.at > last),
+    unread:
+      adminAlerts.unread ||
+      due.some((l) => dueAt(l) - l.reminder * 60000 > last) ||
+      recent.some((e) => e.at > last),
   }
 }
+
 export function Notifications() {
-  const { key, due, recent } = useAlerts()
-  const { open, go, toast } = useApp()
+  const { due, recent } = useAlerts()
+  const { open, go, toast, admin, markAlertsRead, refreshWorkspace } = useApp()
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    if (!admin) return
+    fetchAdminNotifications()
+      .then(() => refreshWorkspace())
+      .catch(() => {})
+  }, [admin, refreshWorkspace])
+
+  async function handleMarkAllRead() {
+    setBusy(true)
+    try {
+      await markAlertsRead()
+      toast('Notifications marked as read')
+      open(null)
+    } catch (e) {
+      toast(e instanceof ApiError ? e.message : 'Unable to mark notifications as read.', true)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <Modal title="Notifications">
       <div className="modalBody stack">
@@ -307,13 +594,7 @@ export function Notifications() {
         {!recent.length && !due.length ? (
           <Empty title="You’re all caught up" text={'No new reminders for ' + day() + '.'} icon={Bell} />
         ) : (
-          <Button
-            onClick={() => {
-              localStorage.setItem(key, String(Date.now()))
-              toast('Notifications marked as read')
-              open(null)
-            }}
-          >
+          <Button disabled={busy} onClick={handleMarkAllRead}>
             Mark all as read
           </Button>
         )}
@@ -321,22 +602,92 @@ export function Notifications() {
     </Modal>
   )
 }
+
 export function Settings() {
-  const { user, org, firm, admin, open, commit, db } = useApp()
-  const [name, setName] = useState(user.name),
-    [email, setEmail] = useState(user.email),
-    [error, err] = useState('')
-  function save(e: FormEvent) {
+  const { user, org, firm, admin, open, toast, updateUser, refreshWorkspace } = useApp()
+  const [name, setName] = useState(user.name)
+  const [email, setEmail] = useState(user.email)
+  const [error, err] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [pendingEmail, setPendingEmail] = useState('')
+  const [otpDigits, setOtpDigits] = useState<string[]>(['', '', '', '', '', ''])
+  const [otpError, setOtpError] = useState('')
+  const [verifyingEmail, setVerifyingEmail] = useState(false)
+
+  useEffect(() => {
+    setName(user.name)
+    setEmail(user.email)
+  }, [user.name, user.email])
+
+  async function save(e: FormEvent) {
     e.preventDefault()
-    if (name.trim().length < 2) return err('Enter a full name.')
-    if (db.users.some((t) => t.id !== user.id && t.email.toLowerCase() === email.toLowerCase().trim()))
-      return err('That email is already in use.')
+    if (name.trim().length < 2) {
+      err('Enter a full name.')
+      return
+    }
+    const nextEmail = email.trim().toLowerCase()
+    if (!/^\S+@\S+\.\S+$/.test(nextEmail)) {
+      err('Enter a valid email address.')
+      return
+    }
     err('')
-    commit((next) => {
-      replaceById(next.users, { ...user, name: name.trim(), email: email.toLowerCase().trim() })
-      record(next, user, 'Updated profile', name.trim())
-    }, 'Profile saved')
+    setSaving(true)
+    try {
+      const res = await updateMyProfile({
+        name: name.trim(),
+        ...(nextEmail !== user.email.toLowerCase() ? { email: nextEmail } : {}),
+      })
+      updateUser(res.user)
+      if (admin) void refreshWorkspace()
+      if (res.emailChangePending && res.pendingEmail) {
+        setPendingEmail(res.pendingEmail)
+        setOtpDigits(['', '', '', '', '', ''])
+        setOtpError('')
+        toast('Verification code sent to ' + res.pendingEmail)
+      } else {
+        toast('Profile saved')
+      }
+    } catch (e) {
+      err(e instanceof ApiError ? e.message : 'Unable to save profile.')
+    } finally {
+      setSaving(false)
+    }
   }
+
+  async function confirmEmailChange(e: FormEvent) {
+    e.preventDefault()
+    const code = otpDigits.join('')
+    if (code.length < 6) {
+      setOtpError('Enter the 6-digit verification code.')
+      return
+    }
+    setVerifyingEmail(true)
+    setOtpError('')
+    try {
+      const updated = await verifyMyEmailChange(pendingEmail, code)
+      updateUser(updated)
+      setEmail(updated.email)
+      setPendingEmail('')
+      if (admin) void refreshWorkspace()
+      toast('Email address updated')
+    } catch (e) {
+      setOtpError(e instanceof ApiError ? e.message : 'Invalid verification code.')
+    } finally {
+      setVerifyingEmail(false)
+    }
+  }
+
+  async function toggleReminders() {
+    const nextValue = user.reminders === false
+    try {
+      const res = await updateMyProfile({ name: user.name, remindersEnabled: nextValue })
+      updateUser({ ...res.user, reminders: nextValue })
+      toast('Reminder settings saved')
+    } catch (e) {
+      toast(e instanceof ApiError ? e.message : 'Unable to update reminder settings.', true)
+    }
+  }
+
   return (
     <>
       <Heading title="Settings" sub="Manage your profile and workspace preferences." />
@@ -353,23 +704,14 @@ export function Settings() {
             </Field>
             <ErrorText error={error} />
             <div className="wide">
-              <Button type="submit" variant="primary">
-                Save changes
+              <Button type="submit" variant="primary" disabled={saving}>
+                {saving ? 'Saving…' : 'Save changes'}
               </Button>
             </div>
           </form>
           {!admin && (
             <label className="check">
-              <input
-                type="checkbox"
-                checked={user.reminders !== false}
-                onChange={() =>
-                  commit(
-                    (next) => replaceById(next.users, { ...user, reminders: user.reminders === false }),
-                    'Reminder settings saved',
-                  )
-                }
-              />{' '}
+              <input type="checkbox" checked={user.reminders !== false} onChange={toggleReminders} />{' '}
               Show in-app follow-up reminders
             </label>
           )}
@@ -378,9 +720,6 @@ export function Settings() {
           <ThemeSettings />
           <section className="card padding stack">
             <h2>Account</h2>
-            <Button icon={ArrowRightLeft} onClick={() => open({ type: 'switch' })}>
-              Switch role
-            </Button>
             {!admin && !firm && (
               <Button icon={Download} onClick={() => open({ type: 'install' })}>
                 Install app
@@ -392,15 +731,50 @@ export function Settings() {
           </section>
         </div>
       </div>
-      {firm && (
+      {firm && org && (
         <section className="card">
           <PanelTitle />
-          <Capacity org={org!} />
+          <Capacity org={org} />
         </section>
+      )}
+      {pendingEmail && (
+        <Modal
+          title="Verify new email"
+          sub={'Enter the 6-digit verification code sent to ' + pendingEmail + '.'}
+          close={() => {
+            setPendingEmail('')
+            setEmail(user.email)
+          }}
+        >
+          <form onSubmit={confirmEmailChange}>
+            <div className="modalBody stack">
+              <div className="field">
+                <span id="email-change-otp-label">Verification code</span>
+                <OtpDigitsInput
+                  digits={otpDigits}
+                  setDigits={setOtpDigits}
+                  autoFocus
+                  labelId="email-change-otp-label"
+                  onClearError={() => setOtpError('')}
+                />
+              </div>
+              <ErrorText error={otpError} />
+            </div>
+            <FormActions
+              ok={verifyingEmail ? 'Verifying…' : 'Verify email'}
+              disabled={verifyingEmail || otpDigits.join('').length < 6}
+              cancel={() => {
+                setPendingEmail('')
+                setEmail(user.email)
+              }}
+            />
+          </form>
+        </Modal>
       )}
     </>
   )
 }
+
 function PanelTitle() {
   return (
     <div className="panelTop">
@@ -408,53 +782,45 @@ function PanelTitle() {
     </div>
   )
 }
+
 export function Help() {
-  const { admin, firm, manager } = useApp()
+  const { firm, manager } = useApp()
   const entries = [
     [
-      'How do I switch accounts?',
-      'Choose Switch role from the sidebar or profile menu. Choose a firm and an active account. Changes stay in this browser.',
+      'How do I sign in with another account?',
+      'Choose Log out from your account menu or Settings, then sign in on the login page using that account’s email and one-time verification code.',
     ],
-    ...(admin
+    [
+      'How do I track a customer?',
+      'Choose Add lead and enter a name and phone number. Select a source and status. Open a lead to log a conversation, change status or schedule a follow-up.',
+    ],
+    [
+      'How do reminders work?',
+      'Choose a reminder time when you schedule a follow-up. Due reminders appear under the bell while the app is open. Today includes all appointments today, even those already overdue.',
+    ],
+    [
+      'How are reports calculated?',
+      'The date range uses the lead creation date. Conversion rate is converted leads divided by all leads created in the period. Changes compare the current period with the previous period of equal length.',
+    ],
+    ...(firm || manager
       ? [
           [
-            'How do I set seat limits?',
-            'Open Firms, select a firm, then choose Edit firm. Set manager seats to zero for a team that reports directly to the firm. Deactivate occupied seats before reducing capacity.',
+            'How do I reassign a lead?',
+            'Open a lead and choose Edit lead. Select a new owner under Assigned to, then save.',
           ],
         ]
-      : [
+      : []),
+    ...(firm
+      ? [
           [
-            'How do I track a customer?',
-            'Choose Add lead and enter a name and phone number. Select a source and status. Open a lead to log a conversation, change status or schedule a follow-up.',
+            'How do I manage seats?',
+            'Open Team to add members or change reporting lines. Deactivating a member frees their seat. Contact your super admin to increase the number of seats.',
           ],
-          [
-            'How do reminders work?',
-            'Choose a reminder time when you schedule a follow-up. Due reminders appear under the bell while the app is open. Today includes all appointments today, even those already overdue.',
-          ],
-          [
-            'How are reports calculated?',
-            'The date range uses the lead creation date. Conversion rate is converted leads divided by all leads created in the period. Changes compare the current period with the previous period of equal length.',
-          ],
-          ...(firm || manager
-            ? [
-                [
-                  'How do I reassign a lead?',
-                  'Open a lead and choose Edit lead. Select a new owner under Assigned to, then save.',
-                ],
-              ]
-            : []),
-          ...(firm
-            ? [
-                [
-                  'How do I manage seats?',
-                  'Open Team to add members or change reporting lines. Deactivating a member frees their seat. Contact your super admin to increase the number of seats.',
-                ],
-              ]
-            : []),
-        ]),
+        ]
+      : []),
     [
       'Where is my data saved?',
-      'Relay is a frontend demo. Local browser storage holds all mock data. Other windows sharing the same browser storage receive updates. You can use one window per account. Log out before opening that account elsewhere.',
+      'Your account and workspace records are securely stored in the Relay cloud. Each account supports one active session at a time—log out before signing in elsewhere, or confirm replacing your active session on login.',
     ],
   ]
   return (

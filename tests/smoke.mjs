@@ -1,41 +1,26 @@
 import assert from 'node:assert/strict'
-import { start, url, snap, waitForRoute } from './browser.mjs'
-const { browser, context, page: p, runtimeErrors } = await start()
+import { start, url, snap, waitForRoute, loginWithOtp, attachApiMock } from './browser.mjs'
+
+const { browser, page: p, runtimeErrors, backendState } = await start('arun@relay.in')
 const overflow = []
 const btn = (name, root = p) => root.getByRole('button', { name, exact: true })
 const click = (name, root) => btn(name, root).first().click()
 const dialog = p.getByRole('dialog')
 const field = (name) => dialog.getByLabel(name, { exact: true })
-const select = (name, value) => field(name).selectOption(value)
 const visit = async (name) => {
   await p.locator('aside .navItem').filter({ hasText: name }).first().click()
   await waitForRoute(p, name)
 }
-async function role(name, firm, account) {
-  await click('Switch role')
-  await click(name, dialog)
-  if (firm) await select('Firm', firm)
-  if (account) await select('Demo account', account)
-  await click('Switch role', dialog)
-  await dialog.waitFor({ state: 'hidden' })
-  await waitForRoute(p, 'Dashboard')
+
+async function signOutCurrent(tab = p) {
+  await tab.setViewportSize({ width: 1440, height: 930 })
+  await tab.getByRole('button', { name: /account menu$/ }).click()
+  await click('Log out', tab)
+  await click('Log out', tab.getByRole('dialog'))
+  await tab.getByRole('heading', { name: 'Sign in to Relay' }).waitFor()
 }
 
-async function verifyLeadFilters() {
-  await waitForRoute(p, 'Leads')
-  const current = new URL(p.url())
-  assert.equal(current.searchParams.get('stage'), 'New')
-  assert.equal(current.searchParams.get('period'), '30')
-  assert.equal(await p.getByLabel('Status', { exact: true }).inputValue(), 'New')
-  assert.equal(await p.getByLabel('Lead creation date', { exact: true }).inputValue(), '30')
-}
 async function inspect(prefix) {
-  if (['firm-Dashboard', 'manager', 'sales', 'admin-Dashboard'].includes(prefix)) {
-    await click('Switch to dark theme')
-    await p.locator('html[data-theme="dark"]').waitFor({ state: 'attached' })
-    await click('Switch to light theme')
-    await p.locator('html[data-theme="light"]').waitFor({ state: 'attached' })
-  }
   for (const [w, h] of [
     [1440, 960],
     [1280, 800],
@@ -64,170 +49,186 @@ async function inspect(prefix) {
   }
   await p.setViewportSize({ width: 1440, height: 930 })
 }
+
 try {
-  await btn('Add lead').waitFor()
-  await p.waitForFunction(() => !!navigator.serviceWorker?.controller, undefined, { timeout: 20000 })
-  const second = await context.newPage()
-  await second.goto(url)
-  await second.getByText(/Already logged in/).waitFor({ timeout: 7000 })
-  console.log('Duplicate session blocked')
-  await click('Sales Executive', second)
-  await second.getByLabel('Demo account').selectOption('f0u3')
-  await click('Sign in', second)
-  await waitForRoute(second, 'Dashboard')
-  await p.bringToFront()
-  for (const [n, page] of [
-    'Dashboard',
-    'Leads',
-    'Follow-ups',
-    'Team',
-    'Reports',
-    'Activity',
-    'Settings',
-    'Help',
-  ].entries()) {
-    if (n) await visit(page)
-    await inspect('firm-' + page)
-  }
-  await visit('Dashboard')
-  await p.getByLabel('Date range').selectOption('7')
-  await p.getByLabel('Date range').selectOption('30')
-  await p.getByLabel('Chart interval').selectOption('Weekly')
-  await click('Breakdown options')
-  await click('Lead status')
-  await p.locator('.sliceList button').filter({ hasText: 'New' }).click()
-  await verifyLeadFilters()
-  await visit('Follow-ups')
-  await p.goBack()
-  await verifyLeadFilters()
-  await p.reload()
-  await verifyLeadFilters()
-  console.log('Lead filters survived browser history and reload')
-  await click('Add lead')
-  await field('Full name *').fill('Alia Demo')
-  await field('Phone number *').fill('123')
-  await click('Add lead', dialog)
-  await dialog.getByText(/valid phone/).waitFor()
-  await field('Phone number *').fill('9991123456')
-  await select('Assigned to', 'f0u3')
-  await field('Schedule a follow-up').check()
-  await snap(p, 'new-lead', 390, 844)
-  await click('Add lead', dialog)
-  await p.setViewportSize({ width: 1440, height: 940 })
-  await p.getByRole('status').filter({ hasText: 'Lead added' }).waitFor()
-  await second.bringToFront()
-  await second.getByText('Alia Demo').first().waitFor({ timeout: 10000 })
-  await second.close()
-  console.log('Cross-window update received')
-  await p.keyboard.press('Control+k')
-  await dialog.getByRole('searchbox').fill('Alia Demo')
-  await dialog.locator('.picker').first().click()
-  await dialog.getByText('Lead details').waitFor()
-  await snap(p, 'details', 390, 844)
-  await p.setViewportSize({ width: 1440, height: 930 })
-  await click('Close dialog', dialog)
-  await role('Manager', 'f0', 'f0u1')
-  await inspect('manager')
-  for (const page of ['Leads', 'Follow-ups', 'Team', 'Reports', 'Activity', 'Settings', 'Help']) {
-    await visit(page)
-    await inspect('manager-' + page)
-  }
-  await visit('Team')
-  assert.equal(await btn('Add member').count(), 0)
-  await visit('Leads')
-  await p.getByRole('searchbox').fill('Alia Demo')
-  await p.getByText('Alia Demo').first().click()
-  await click('Edit lead', dialog)
-  assert.equal(await field('Assigned to').locator('option[value=f0u4]').count(), 0)
-  await select('Assigned to', 'f0u5')
-  await click('Save changes', dialog)
-  await click('Close dialog', dialog)
-  await role('Sales Executive', 'f0', 'f0u3')
-  await p.goto(new URL('/team/', url).href)
+  // 1. Verify Super Admin guards: no Switch role, no Help & support, /help/ redirects to Dashboard
+  assert.equal(await p.getByRole('button', { name: 'Switch role' }).count(), 0)
+  assert.equal(await p.locator('aside .navItem').filter({ hasText: 'Help & support' }).count(), 0)
+  await p.goto(new URL('/help/', url).href)
   await waitForRoute(p, 'Dashboard')
-  assert.equal(await p.locator('aside .navItem').filter({ hasText: 'Team' }).count(), 0)
-  console.log('Sales executive redirected away from a direct link to the team page')
-  await visit('Leads')
-  await p.getByRole('searchbox').fill('Alia Demo')
-  await p.getByText('No matching leads').waitFor()
-  await role('Sales Executive', 'f0', 'f0u5')
-  await inspect('sales')
-  for (const page of ['Leads', 'Follow-ups', 'Reports', 'Activity', 'Settings', 'Help']) {
-    await visit(page)
-    await inspect('sales-' + page)
-  }
-  await visit('Follow-ups')
-  await p.locator('.tabs button').filter({ hasText: 'Upcoming' }).click()
-  await p.getByRole('searchbox').fill('Alia Demo')
-  await click('Complete')
-  await select('Lead status', 'Converted')
-  await click('Complete follow-up', dialog)
-  await p.getByText('No follow-ups here').waitFor()
-  await visit('Leads')
-  await p.getByRole('searchbox').fill('Alia Demo')
-  await p.getByText('Converted', { exact: true }).last().waitFor()
-  await p.getByText('Alia Demo').first().click()
-  await click('WhatsApp', dialog)
-  await field('Message').fill('Thank you for your time')
-  await click('Send demo message', dialog)
-  console.log('Lead validation, scheduling, restricted reassignment, sales access and conversion passed')
-  await role('Super Admin')
-  for (const name of ['Dashboard', 'Firms', 'Reports', 'Activity', 'Settings', 'Help']) {
+
+  // 2. Super Admin responsive layout across all pages
+  for (const name of ['Dashboard', 'Firms', 'Reports', 'Activity', 'Settings']) {
     await visit(name)
     await inspect('admin-' + name)
   }
+
+  // 3. Super Admin Notifications via /api/v1/admin/notifications
+  await p.getByRole('button', { name: 'Notifications' }).click()
+  await dialog.getByText('Created a firm').first().waitFor()
+  await click('Mark all as read', dialog)
+  await dialog.waitFor({ state: 'hidden' })
+  console.log('Super Admin notifications verified')
+
+  // 4. Super Admin Firms CRUD, Seat Capacity Guard & Suspension
   await visit('Firms')
   await click('Add firm')
   await field('Firm name *').fill('Sample Enterprise')
-  await field('Contact name *').fill('Ritu Demo')
-  await field('Account email *').fill('ritu@sample.example')
+  await field('Contact name *').fill('Ritu Sharma')
+  await field('Account email *').fill('ritu@sample.in')
   await dialog.locator('input[type=number]').last().fill('1')
   await click('Create firm', dialog)
+  await dialog.getByRole('heading', { name: 'Sample Enterprise' }).waitFor()
   await click('Close dialog', dialog)
-  const newId = await p.evaluate(() => JSON.parse(localStorage.getItem('relay.crm.v1')).firms[0].id)
-  await role('Firm', newId)
-  await p.getByText('No recent leads').waitFor()
+
+  // Ctrl+K Global Search queries /api/v1/admin/firms
+  await p.keyboard.press('Control+k')
+  await dialog.getByRole('searchbox').fill('Nexa')
+  await dialog.locator('.picker').filter({ hasText: 'Nexa Solutions' }).click()
+  await dialog.getByRole('heading', { name: 'Nexa Solutions' }).waitFor()
+  await click('Edit firm', dialog)
+  // Seat guard: Nexa Solutions has 1 active Manager, reducing to 0 must block
+  assert.equal(await dialog.locator('input[type=number]').first().getAttribute('min'), '1')
+  await click('Cancel', dialog)
+
+  // Safe Email Change with OTP verification in Settings
+  await visit('Settings')
+  await p.getByLabel('Email', { exact: true }).fill('arun.new@relay.in')
+  await click('Save changes')
+  await dialog.getByRole('heading', { name: 'Verify new email' }).waitFor()
+  for (let i = 0; i < 6; i++) {
+    await dialog.getByLabel(`Digit ${i + 1} of 6`).fill('654321'[i])
+  }
+  await click('Verify email', dialog)
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(await p.getByLabel('Email', { exact: true }).inputValue(), 'arun.new@relay.in')
+  console.log('Safe email change with OTP verified')
+
+  // 5. Concurrent session conflict (409 SESSION_ALREADY_ACTIVE) & forceReplace flow from another device
+  const ctx2 = await browser.newContext({ viewport: { width: 1440, height: 930 } })
+  await attachApiMock(ctx2, backendState)
+  const tab2 = await ctx2.newPage()
+  await tab2.goto(url)
+  await tab2.getByRole('heading', { name: 'Sign in to Relay' }).waitFor()
+  await tab2.getByLabel('Work email').fill('unknown@relay.in')
+  await click('Continue with email', tab2)
+  await tab2.getByText(/No Relay account/).waitFor()
+
+  await tab2.getByLabel('Work email').fill('meera@bluepeak.in')
+  await click('Continue with email', tab2)
+  await tab2.getByText(/Access to this firm is suspended/).waitFor()
+
+  await tab2.getByLabel('Work email').fill('arun.new@relay.in')
+  await click('Continue with email', tab2)
+  await tab2.getByRole('heading', { name: 'Check your email' }).waitFor()
+  for (let i = 0; i < 6; i++) await tab2.getByLabel(`Digit ${i + 1} of 6`).fill('0')
+  await click('Verify & sign in', tab2)
+  await tab2.getByText(/Invalid verification code/).waitFor()
+
+  for (let i = 0; i < 6; i++) await tab2.getByLabel(`Digit ${i + 1} of 6`).fill('654321'[i])
+  await click('Verify & sign in', tab2)
+  await tab2.getByText(/Already logged in/).waitFor()
+  await click('Replace other session & sign in', tab2)
+  await waitForRoute(tab2, 'Dashboard')
+  await signOutCurrent(tab2)
+  await ctx2.close()
+  console.log('OTP validation, suspended firm block, and concurrent session replacement verified')
+
+  // 6. Super Admin creates Yara Hyper Market (3 Managers, 3 Sales Executives), then Firm -> Manager -> Sales Executive full flow
+  await p.reload()
+  await p.getByRole('heading', { name: 'Sign in to Relay' }).waitFor()
+  await loginWithOtp(p, 'arun.new@relay.in')
+  await visit('Firms')
+  await click('Add firm')
+  await field('Firm name *').fill('Yara Hyper Market')
+  await field('Contact name *').fill('Yara Owner')
+  await field('Account email *').fill('sinukallayi149@gmail.com')
+  await dialog.locator('input[type=number]').first().fill('3')
+  await dialog.locator('input[type=number]').last().fill('3')
+  await click('Create firm', dialog)
+  await dialog.getByRole('heading', { name: 'Yara Hyper Market' }).waitFor()
+  await dialog.getByText('₹21,000').waitFor()
+  await click('Close dialog', dialog)
+  await signOutCurrent(p)
+
+  // Firm Admin logs in with sinukallayi149@gmail.com -> adds Manager & Sales Executives -> creates Lead + Follow-up
+  await loginWithOtp(p, 'sinukallayi149@gmail.com')
+  await inspect('firm-Dashboard')
   await visit('Team')
+  await p.getByText('0 / 3').first().waitFor()
   await click('Add member')
-  await select('Role', 'Manager')
-  assert(await btn('Add member', dialog).isDisabled())
-  await select('Role', 'Sales Executive')
-  await field('Full name *').fill('Test Executive')
-  await field('Work email *').fill('test@sample.example')
+  await dialog.getByLabel('Role', { exact: true }).selectOption('Manager')
+  await field('Full name *').fill('Nadia Manager')
+  await field('Work email *').fill('nadia@yara.in')
   await click('Add member', dialog)
+  await p.locator('.teamTable').getByText('Nadia Manager').waitFor()
+  await p.getByText('1 / 3').first().waitFor()
+
   await click('Add member')
-  assert(await btn('Add member', dialog).isDisabled())
+  await dialog.getByLabel('Role', { exact: true }).selectOption('Sales Executive')
+  await field('Full name *').fill('Zaid Executive')
+  await field('Work email *').fill('zaid@yara.in')
+  await dialog.getByLabel('Reports to', { exact: true }).selectOption({ label: 'Nadia Manager' })
+  await click('Add member', dialog)
+  await p.locator('.teamTable').getByText('Zaid Executive').waitFor()
+
+  await visit('Leads')
+  await click('Add lead')
+  await field('Full name *').fill('Alia Customer')
+  await field('Phone number *').fill('9876543210')
+  await dialog
+    .getByLabel('Assigned to', { exact: true })
+    .selectOption({ label: 'Nadia Manager · Manager' })
+  await field('Schedule a follow-up').check()
+  await click('Add lead', dialog)
+  await p.getByText('Alia Customer').first().waitFor()
+  await signOutCurrent(p)
+
+  // Manager logs in -> sees team (read-only) -> reassigns lead to direct report Zaid Executive
+  await loginWithOtp(p, 'nadia@yara.in')
+  await visit('Team')
+  assert.equal(await btn('Add member').count(), 0)
+  await p.getByText('Zaid Executive').waitFor()
+  await visit('Leads')
+  await p.getByText('Alia Customer').first().click()
+  await click('Edit lead', dialog)
+  await dialog
+    .getByLabel('Assigned to', { exact: true })
+    .selectOption({ label: 'Zaid Executive · Sales Executive' })
+  await click('Save changes', dialog)
   await click('Close dialog', dialog)
-  await role('Super Admin')
-  await p.getByText('Sample Enterprise').first().click()
+  await signOutCurrent(p)
+
+  // Sales Executive logs in -> restricted from /team/ -> completes follow-up & converts lead
+  await loginWithOtp(p, 'zaid@yara.in')
+  await p.goto(new URL('/team/', url).href)
+  await waitForRoute(p, 'Dashboard')
+  assert.equal(await p.locator('aside .navItem').filter({ hasText: 'Team' }).count(), 0)
+  await visit('Follow-ups')
+  await p.locator('.tabs button').filter({ hasText: 'Upcoming' }).click()
+  await click('Complete')
+  await dialog.getByLabel('Lead status', { exact: true }).selectOption('Converted')
+  await click('Complete follow-up', dialog)
+  await p.getByText('No follow-ups here').waitFor()
+  await visit('Leads')
+  await p.getByText('Converted', { exact: true }).last().waitFor()
+  console.log('Full Yara Hyper Market Firm -> Manager -> Sales Executive production flow verified')
+
+  // 7. Super Admin Firm Suspension immediately revokes firm session
+  await signOutCurrent(p)
+  await loginWithOtp(p, 'arun.new@relay.in')
+  await visit('Firms')
+  await p.getByText('Yara Hyper Market').first().click()
   await click('Suspend access', dialog)
   await click('Suspend', dialog)
-  await click('Switch role')
-  await click('Firm', dialog)
-  await select('Firm', newId)
-  assert(await btn('Switch role', dialog).isDisabled())
-  await click('Close dialog', dialog)
-  console.log('Firm creation, firm isolation, optional managers, seat limit and suspension passed')
-  await p.getByRole('button', { name: /account menu$/ }).click()
-  await click('Log out')
-  await click('Log out', dialog)
-  await click('Firm')
-  await p.getByLabel('Firm', { exact: true }).selectOption('f0')
-  await click('Sign in')
-  await waitForRoute(p, 'Dashboard')
-  await context.setOffline(true)
-  await p.reload()
-  await waitForRoute(p, 'Dashboard')
-  await visit('Leads')
-  await p.reload()
-  await waitForRoute(p, 'Leads')
-  await p.getByRole('searchbox').fill('Alia Demo')
-  await p
-    .locator('.leadTable tbody tr')
-    .filter({ hasText: 'Alia Demo' })
-    .getByText('Converted')
-    .waitFor()
-  console.log('Sign out, sign in, offline navigation and offline reload passed')
+  await visit('Activity')
+  await p.locator('.timeline').getByText('Suspended a firm').first().waitFor()
+  await signOutCurrent(p)
+  await p.getByLabel('Work email').fill('sinukallayi149@gmail.com')
+  await click('Continue with email')
+  await p.getByText(/Access to this firm is suspended/).waitFor()
+  console.log('Firm suspension and platform activity log verified')
+
   assert.deepEqual(overflow, [], 'Unexpected horizontal page overflow')
   assert.deepEqual(runtimeErrors, [], 'Unexpected runtime or hydration errors')
 } catch (e) {

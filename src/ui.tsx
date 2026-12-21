@@ -41,7 +41,9 @@ export function Avatar({ user, name, size = 34 }: { user?: User; name?: string; 
       className={'avatar ' + color}
       style={{ width: size, height: size, fontSize: size * 0.35 }}
     >
-      {user?.photo ? (
+      {user?.avatarUrl ? (
+        <img src={user.avatarUrl} alt="" />
+      ) : user?.photo ? (
         <img src={'/people/' + user.photo + '.jpg'} alt="" />
       ) : (
         label

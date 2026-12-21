@@ -1,16 +1,15 @@
 import assert from 'node:assert/strict'
-import { start, waitForRoute } from './browser.mjs'
-const { browser, page, runtimeErrors } = await start()
+import { start, url, waitForRoute, attachApiMock } from './browser.mjs'
+const { browser, page, runtimeErrors, backendState } = await start('aarav@nexa.in')
 try {
   const violationsByPage = []
-  async function analyze(theme, name) {
-    assert.equal(await page.locator('html').getAttribute('data-theme'), theme)
-    if (!(await page.evaluate(() => !!window.axe))) {
-      await page.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' })
+  async function analyze(theme, name, target = page) {
+    assert.equal(await target.locator('html').getAttribute('data-theme'), theme)
+    if (!(await target.evaluate(() => !!window.axe))) {
+      await target.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' })
     }
-    const result = await page.evaluate(async () => {
+    const result = await target.evaluate(async () => {
       await document.fonts.ready
-      // Let short transitions settle without waiting on ambient looping effects.
       const transitions = document
         .getAnimations()
         .filter(
@@ -41,8 +40,14 @@ try {
     const nav = page.locator(mobile ? '.bottomNav' : 'aside')
     await nav.getByRole('button', { name: new RegExp('^' + name) }).click()
     await waitForRoute(page, name)
-    await page.getByRole('heading', { name, level: 1, exact: true }).waitFor()
   }
+
+  // Create one lead in-session so chart tooltip and lead details dialog are also scanned
+  await page.getByRole('button', { name: 'Add lead', exact: true }).click()
+  await dialog.getByLabel('Full name *', { exact: true }).fill('Aditya Sharma')
+  await dialog.getByLabel('Phone number *', { exact: true }).fill('9876543210')
+  await dialog.getByRole('button', { name: 'Add lead', exact: true }).click()
+  await dialog.waitFor({ state: 'hidden' })
 
   for (const theme of ['light', 'dark']) {
     if (theme === 'dark') {
@@ -67,8 +72,34 @@ try {
     await scanDialog(theme, 'Keyboard search and lead details')
     await page.getByRole('button', { name: 'Add lead', exact: true }).click()
     await scanDialog(theme, 'Lead form')
-    await page.getByRole('button', { name: 'Switch role', exact: true }).click()
-    await scanDialog(theme, 'Role picker')
+
+    const adminCtx = await browser.newContext({ viewport: { width: 1440, height: 950 } })
+    await attachApiMock(adminCtx, backendState)
+    const adminTab = await adminCtx.newPage()
+    await adminTab.addInitScript((t) => localStorage.setItem('relay-theme', t), theme)
+    await adminTab.goto(url)
+    await adminTab.getByRole('heading', { name: 'Sign in to Relay' }).waitFor()
+    await analyze(theme, 'Sign in email step', adminTab)
+    await adminTab.getByLabel('Work email').fill('arun@relay.in')
+    await adminTab.getByRole('button', { name: 'Continue with email' }).click()
+    await adminTab.getByRole('heading', { name: 'Check your email' }).waitFor()
+    await analyze(theme, 'Sign in OTP verification', adminTab)
+    for (let i = 0; i < 6; i++) {
+      await adminTab.getByLabel(`Digit ${i + 1} of 6`).fill('654321'[i])
+    }
+    await adminTab.getByRole('button', { name: 'Verify & sign in' }).click()
+    await waitForRoute(adminTab, 'Dashboard')
+    await analyze(theme, 'Super Admin Dashboard', adminTab)
+    await adminTab.locator('aside').getByRole('button', { name: 'Firms' }).click()
+    await waitForRoute(adminTab, 'Firms')
+    await analyze(theme, 'Super Admin Firms', adminTab)
+    await adminTab.locator('aside').getByRole('button', { name: 'Reports' }).click()
+    await waitForRoute(adminTab, 'Reports')
+    await analyze(theme, 'Super Admin Subscription Report', adminTab)
+    await adminTab.getByRole('button', { name: /account menu$/ }).click()
+    await adminTab.getByRole('button', { name: 'Log out', exact: true }).click()
+    await adminTab.getByRole('dialog').getByRole('button', { name: 'Log out', exact: true }).click()
+    await adminCtx.close()
 
     await navigate('Settings')
     await analyze(theme, 'Settings')

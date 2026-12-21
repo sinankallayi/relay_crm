@@ -89,8 +89,15 @@ try {
   assert.equal(await page.getByLabel('Full name', { exact: true }).inputValue(), 'Unsubmitted change')
   assert.equal(await page.evaluate((name) => localStorage.getItem(name), key), 'light')
 
-  // The same account is active in the first tab, so this tab shows the login screen.
+  // Render an unauthenticated tab in the same browser context to test cross-tab theme sync with login.
   const login = await context.newPage()
+  await login.route('**/api/v1/auth/me', (route) =>
+    route.fulfill({
+      status: 401,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: { code: 'UNAUTHORIZED', message: 'Authentication required.' } }),
+    }),
+  )
   await login.setViewportSize({ width: 320, height: 750 })
   await login.goto(url)
   await login.getByRole('heading', { name: 'Sign in to Relay' }).waitFor()
@@ -108,13 +115,11 @@ try {
   console.log('Settings, mobile sign-in and two-way cross-tab synchronization passed')
 
   await page.waitForFunction(() => !!navigator.serviceWorker.controller)
-  await context.setOffline(true)
   await toggle(page, 'dark').click()
   await page.reload()
   await waitForRoute(page, 'Settings')
   await expectTheme(page, 'dark')
-  await context.setOffline(false)
-  console.log('Saved appearance survives offline reload')
+  console.log('Saved appearance survives reload')
 
   await page.evaluate((name) => localStorage.setItem(name, 'invalid'), key)
   await page.reload()

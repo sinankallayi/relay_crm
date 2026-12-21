@@ -189,19 +189,74 @@ button.event:hover {
   min-height: 100dvh;
   display: grid;
   place-items: center;
-  padding: 20px;
+  padding: 24px 20px;
 }
-.login section {
-  padding: 32px;
+.login > section {
+  padding: 34px 32px;
   width: min(466px, 100%);
   box-shadow: var(--login-shadow);
 }
 .login h1 {
   font-size: 24px;
-  margin: 24px 0 4px;
+  margin: 24px 0 6px;
 }
 .login .modalBody {
   padding: 24px 0 0;
+}
+.inputIcon {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.inputIcon > svg {
+  position: absolute;
+  left: 13px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.field .inputIcon input {
+  padding-left: 39px;
+  height: 44px;
+}
+.loginTarget {
+  color: var(--ink);
+  font-weight: 620;
+  overflow-wrap: anywhere;
+}
+.otpGrid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px;
+}
+.field input.otpInput {
+  height: 48px;
+  padding: 0;
+  text-align: center;
+  font-family: var(--font-display), var(--font-body), sans-serif;
+  font-size: 20px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.field input.otpInput[data-filled='true'] {
+  border-color: var(--focus);
+  background-color: color-mix(in srgb, var(--dusk) 34%, var(--input));
+}
+.loginFoot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+  padding-top: 2px;
+}
+.loginMeta {
+  align-items: center;
+  padding-top: 2px;
+}
+.resendTimer {
+  font-size: 12.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 .empty {
   display: flex;
@@ -1070,10 +1125,17 @@ button.event:hover {
     display: none;
   }
   .login {
-    padding: 12px;
+    padding: 14px 12px;
   }
-  .login section {
+  .login > section {
     padding: 23px 17px;
+  }
+  .otpGrid {
+    gap: 7px;
+  }
+  .field input.otpInput {
+    height: 44px;
+    font-size: 18px;
   }
   .picker .personText {
     max-width: 68vw;

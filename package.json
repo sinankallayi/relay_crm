@@ -12,8 +12,8 @@
   "type": "module",
   "scripts": {
     "dev": "next dev",
-    "build": "next build && node build-pwa.mjs",
-    "start": "http-server out -a 127.0.0.1 -p 4180 -c-1 --silent",
+    "build": "next build",
+    "start": "next start -H 127.0.0.1 -p 4180",
     "preview": "npm start",
     "typecheck": "tsc --noEmit",
     "test": "node tests/smoke.mjs",
@@ -21,7 +21,7 @@
     "test:theme": "node tests/theme.mjs",
     "test:contrast": "node tests/contrast.mjs",
     "icons": "node scripts/generate-icons.mjs",
-    "format": "prettier --write src tests scripts next.config.mjs build-pwa.mjs worker.js"
+    "format": "prettier --write src tests scripts next.config.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",

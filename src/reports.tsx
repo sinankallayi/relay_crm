@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   Activity as ActivityIcon,
   CalendarClock,
@@ -8,6 +8,7 @@ import {
 } from 'lucide-react'
 import { useApp } from './context'
 import { day, exportCsv, relativeDate, short, stats, type Entry } from './model'
+import { ApiError, fetchAdminActivity } from './api'
 import { Breakdown, Metrics, Period, Trend } from './charts'
 import { AddLead, OwnerFilter, Recent } from './leads'
 import { Button, Empty, Heading, Pager, PanelTop, Person, SearchBox, Select } from './ui'
@@ -34,7 +35,7 @@ export function Timeline({ rows, compact = false }: { rows: Entry[]; compact?: b
               <strong>{e.action}</strong>
               <span>{e.note}</span>
               <small>
-                {who(e.actor)?.name} · {relativeDate(short(when))},{' '}
+                {e.actorName || who(e.actor)?.name || 'Relay'} · {relativeDate(short(when))},{' '}
                 {when.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
               </small>
             </span>
@@ -55,18 +56,63 @@ export function Timeline({ rows, compact = false }: { rows: Entry[]; compact?: b
   )
 }
 export function Activity() {
-  const { events, who, admin } = useApp()
-  const [owner, o] = useState(''),
-    [query, q] = useState(''),
-    [index, i] = useState(0),
-    [kind, k] = useState('')
-  const result = events.filter(
-    (e) =>
-      (!owner || e.actor === owner) &&
-      (!kind || e.action === kind) &&
-      (e.action + ' ' + e.note + ' ' + who(e.actor)?.name).toLowerCase().includes(query.toLowerCase()),
-  )
-  const page = Math.min(index, Math.max(0, Math.ceil(result.length / 10) - 1))
+  const { events, who, admin, toast, dataRevision } = useApp()
+  const [owner, o] = useState('')
+  const [query, q] = useState('')
+  const [debouncedQuery, setDebouncedQuery] = useState('')
+  const [index, i] = useState(0)
+  const [kind, k] = useState('')
+  const [adminItems, setAdminItems] = useState<Entry[]>([])
+  const [adminActions, setAdminActions] = useState<string[]>([])
+  const [adminTotal, setAdminTotal] = useState(0)
+  const [adminPageSize, setAdminPageSize] = useState(10)
+
+  useEffect(() => {
+    if (!admin) return
+    const timer = window.setTimeout(() => setDebouncedQuery(query.trim()), 180)
+    return () => window.clearTimeout(timer)
+  }, [admin, query])
+
+  useEffect(() => {
+    if (!admin) return
+    let active = true
+    fetchAdminActivity({
+      query: debouncedQuery || undefined,
+      action: kind || undefined,
+      page: index + 1,
+      limit: 10,
+    })
+      .then((res) => {
+        if (!active) return
+        setAdminItems(res.items)
+        setAdminTotal(res.total)
+        setAdminPageSize(res.pageSize || 10)
+        setAdminActions((prev) => [...new Set([...prev, ...res.actionTypes])])
+      })
+      .catch((e) => {
+        if (active && e instanceof ApiError) toast(e.message, true)
+      })
+    return () => {
+      active = false
+    }
+  }, [admin, debouncedQuery, kind, index, dataRevision, toast])
+
+  const result = admin
+    ? adminItems
+    : events.filter(
+        (e) =>
+          (!owner || e.actor === owner) &&
+          (!kind || e.action === kind) &&
+          (e.action + ' ' + e.note + ' ' + (e.actorName || who(e.actor)?.name || ''))
+            .toLowerCase()
+            .includes(query.toLowerCase()),
+      )
+  const totalCount = admin ? adminTotal : result.length
+  const size = admin ? adminPageSize : 10
+  const page = Math.min(index, Math.max(0, Math.ceil(totalCount / size) - 1))
+  const visibleRows = admin ? adminItems : result.slice(page * size, page * size + size)
+  const actionOptions = admin ? adminActions : [...new Set(events.map((e) => e.action))]
+
   return (
     <>
       <Heading
@@ -103,11 +149,11 @@ export function Activity() {
               k(v)
               i(0)
             }}
-            options={[['', 'All activities'], ...new Set(events.map((e) => e.action))]}
+            options={[['', 'All activities'], ...actionOptions]}
           />
         </div>
-        <Timeline rows={result.slice(page * 10, page * 10 + 10)} />
-        <Pager total={result.length} index={page} set={i} />
+        <Timeline rows={visibleRows} />
+        <Pager total={totalCount} index={page} set={i} size={size} />
       </section>
     </>
   )

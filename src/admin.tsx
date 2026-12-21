@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import {
   Building2,
   ChevronRight,
@@ -10,18 +10,20 @@ import {
   UsersRound,
 } from 'lucide-react'
 import { useApp } from './context'
+import { cost, dateText, day, rupees, uid, type Firm, type User } from './model'
 import {
-  cost,
-  dateText,
-  day,
-  exportCsv,
-  record,
-  replaceById,
-  rupees,
-  uid,
-  type Firm,
-  type User,
-} from './model'
+  ApiError,
+  createAdminFirm,
+  downloadAdminFirmsCsv,
+  fetchAdminFirm,
+  fetchAdminFirms,
+  fetchAdminOverview,
+  fetchAdminSubscriptionReport,
+  setAdminFirmAccess,
+  updateAdminFirm,
+  type AdminMetrics,
+  type SubscriptionTierBreakdown,
+} from './api'
 import {
   Badge,
   Button,
@@ -31,6 +33,7 @@ import {
   FormActions,
   Heading,
   Modal,
+  Pager,
   PanelTop,
   Person,
   SearchBox,
@@ -39,31 +42,117 @@ import {
 import { Capacity, usage } from './team'
 
 export function AdminPage() {
-  const { db, open, go, page, filters } = useApp()
-  const [query, set] = useState(''),
-    [status, setStatus] = useState(filters.firmStatus || '')
-  const firms = db.firms.filter(
-    (f) =>
-      (!status || f.active === (status === 'Active')) &&
-      f.name.toLowerCase().includes(query.toLowerCase()),
-  )
-  const active = firms.filter((f) => f.active)
-  const revenue = active.reduce((sum, f) => sum + cost(f), 0)
-  const seats = active.reduce((sum, f) => sum + f.managers + f.sales, 0)
-  const dash = page === 'Dashboard',
-    report = page === 'Reports'
+  const { db, open, go, page, filters, toast, syncFirms, dataRevision } = useApp()
+  const [query, setQuery] = useState('')
+  const [debouncedQuery, setDebouncedQuery] = useState('')
+  const [status, setStatus] = useState(filters.firmStatus || '')
+  const [pageIndex, setPageIndex] = useState(0)
+  const [firms, setFirms] = useState<Firm[]>([])
+  const [totalFirmsCount, setTotalFirmsCount] = useState(0)
+  const [pageSize, setPageSize] = useState(20)
+  const [metrics, setMetrics] = useState<AdminMetrics>({
+    totalFirms: 0,
+    activeFirms: 0,
+    purchasedSeats: 0,
+    monthlyRevenueInr: 0,
+  })
+  const [tiers, setTiers] = useState<SubscriptionTierBreakdown[]>([
+    { label: 'Managers', seatCount: 0, unitPriceInr: 5000, subtotalInr: 0, sharePercent: 0 },
+    { label: 'Sales Executives', seatCount: 0, unitPriceInr: 2000, subtotalInr: 0, sharePercent: 0 },
+  ])
+  const [loading, setLoading] = useState(true)
+  const [exporting, setExporting] = useState(false)
+
+  const dash = page === 'Dashboard'
+  const report = page === 'Reports'
+
+  useEffect(() => {
+    setStatus(filters.firmStatus || '')
+    setPageIndex(0)
+  }, [filters.firmStatus, page])
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(query.trim())
+      setPageIndex(0)
+    }, 180)
+    return () => window.clearTimeout(timer)
+  }, [query])
+
+  useEffect(() => {
+    let active = true
+    setLoading(true)
+    async function load() {
+      try {
+        if (dash) {
+          const res = await fetchAdminOverview()
+          if (!active) return
+          setMetrics(res.metrics)
+          setFirms(res.recentFirms)
+          setTotalFirmsCount(res.recentFirms.length)
+          syncFirms(res.recentFirms)
+        } else if (report) {
+          const res = await fetchAdminSubscriptionReport({
+            query: debouncedQuery || undefined,
+            status: status || undefined,
+          })
+          if (!active) return
+          setMetrics(res.metrics)
+          setTiers(res.tiers)
+          setFirms(res.firms)
+          setTotalFirmsCount(res.firms.length)
+          syncFirms(res.firms)
+        } else {
+          const res = await fetchAdminFirms({
+            query: debouncedQuery || undefined,
+            status: status || undefined,
+            page: pageIndex + 1,
+            limit: 20,
+          })
+          if (!active) return
+          setFirms(res.items)
+          setTotalFirmsCount(res.total)
+          setPageSize(res.pageSize || 20)
+          syncFirms(res.items)
+        }
+      } catch (e) {
+        if (active && e instanceof ApiError) toast(e.message, true)
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+    void load()
+    return () => {
+      active = false
+    }
+  }, [dash, report, debouncedQuery, status, pageIndex, dataRevision, syncFirms, toast])
+
   const cards = [
-    { name: 'Total firms', value: firms.length, icon: Building2, color: 'teal' },
-    { name: 'Active firms', value: active.length, icon: ShieldCheck, color: 'blue' },
-    { name: 'Purchased seats', value: seats, icon: UsersRound, color: 'purple' },
-    { name: 'Monthly revenue', value: rupees(revenue), icon: CreditCard, color: 'orange' },
+    { name: 'Total firms', value: metrics.totalFirms, icon: Building2, color: 'teal' },
+    { name: 'Active firms', value: metrics.activeFirms, icon: ShieldCheck, color: 'blue' },
+    { name: 'Purchased seats', value: metrics.purchasedSeats, icon: UsersRound, color: 'purple' },
+    {
+      name: 'Monthly revenue',
+      value: rupees(metrics.monthlyRevenueInr),
+      icon: CreditCard,
+      color: 'orange',
+    },
   ]
-  function download() {
-    exportCsv('subscriptions', [
-      ['Firm', 'Status', 'Manager seats', 'Executive seats', 'Monthly plan (INR)'],
-      ...firms.map((f) => [f.name, f.active ? 'Active' : 'Suspended', f.managers, f.sales, cost(f)]),
-    ])
+
+  async function download() {
+    setExporting(true)
+    try {
+      await downloadAdminFirmsCsv({
+        query: query.trim() || undefined,
+        status: status || undefined,
+      })
+    } catch (e) {
+      toast(e instanceof ApiError ? e.message : 'Unable to export CSV.', true)
+    } finally {
+      setExporting(false)
+    }
   }
+
   return (
     <>
       <Heading
@@ -77,8 +166,8 @@ export function AdminPage() {
         }
       >
         {!dash && (
-          <Button icon={Download} onClick={download}>
-            Export CSV
+          <Button icon={Download} disabled={exporting} onClick={download}>
+            {exporting ? 'Exporting…' : 'Export CSV'}
           </Button>
         )}
         {!report && (
@@ -109,23 +198,19 @@ export function AdminPage() {
       {report && (
         <section className="card padding">
           <h2>Monthly breakdown</h2>
-          {(['managers', 'sales'] as const).map((field, i) => {
-            const count = active.reduce((sum, f) => sum + f[field], 0),
-              price = i ? 2000 : 5000
-            return (
-              <div key={field} className="planRow">
-                <div className="between">
-                  <span>
-                    {i ? 'Sales Executives' : 'Managers'} · {count} × {rupees(price)}
-                  </span>
-                  <strong>{rupees(price * count)}</strong>
-                </div>
-                <div className="progress">
-                  <span style={{ width: (100 * price * count) / (revenue || 1) + '%' }} />
-                </div>
+          {tiers.map((tier) => (
+            <div key={tier.label} className="planRow">
+              <div className="between">
+                <span>
+                  {tier.label} · {tier.seatCount} × {rupees(tier.unitPriceInr)}
+                </span>
+                <strong>{rupees(tier.subtotalInr)}</strong>
               </div>
-            )
-          })}
+              <div className="progress">
+                <span style={{ width: Math.min(100, Math.max(0, tier.sharePercent)) + '%' }} />
+              </div>
+            </div>
+          ))}
         </section>
       )}
       <section className="card">
@@ -133,63 +218,124 @@ export function AdminPage() {
           <PanelTop title="Recent firms" more="View all firms" action={() => go('Firms')} />
         ) : (
           <div className="toolbar">
-            <SearchBox value={query} set={set} placeholder="Search firms…" />
+            <SearchBox value={query} set={setQuery} placeholder="Search firms…" />
             <Select
               label="Access"
               value={status}
-              set={setStatus}
+              set={(next) => {
+                setStatus(next)
+                setPageIndex(0)
+              }}
               options={[['', 'All statuses'], 'Active', 'Suspended']}
             />
           </div>
         )}
         {!firms.length ? (
-          <Empty />
+          <Empty
+            title={loading ? 'Loading firms…' : 'No firms found'}
+            text={
+              loading
+                ? 'Fetching the latest firm accounts from Relay.'
+                : query || status
+                  ? 'Try a different search or change your filters.'
+                  : 'Add your first firm to configure seats and access.'
+            }
+          />
         ) : (
-          <div className="tableWrap firmTable">
-            <table>
-              <thead>
-                <tr>
-                  <th>Firm</th>
-                  <th>Managers</th>
-                  <th>Sales executives</th>
-                  <th>Monthly plan</th>
-                  <th>Access</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {firms.slice(0, dash ? 6 : undefined).map((f) => (
-                  <tr key={f.id} onClick={() => open({ type: 'firm', id: f.id })}>
-                    <td>
-                      <button className="textBtn">
-                        <Person name={f.name} sub={'Since ' + dateText(f.created, true)} />
-                      </button>
-                    </td>
-                    <td>{f.managers ? usage(db, f.id, 'Manager') + ' / ' + f.managers : 'Disabled'}</td>
-                    <td>
-                      {usage(db, f.id, 'Sales Executive')} / {f.sales}
-                    </td>
-                    <td>{rupees(cost(f))}</td>
-                    <td>
-                      <Badge value={f.active ? 'Active' : 'Suspended'} />
-                    </td>
-                    <td>
-                      <ChevronRight size={16} />
-                    </td>
+          <>
+            <div className="tableWrap firmTable">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Firm</th>
+                    <th>Managers</th>
+                    <th>Sales executives</th>
+                    <th>Monthly plan</th>
+                    <th>Access</th>
+                    <th />
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {firms.slice(0, dash ? 6 : undefined).map((f) => {
+                    const mgrUsed = f.managersUsed ?? usage(db, f.id, 'Manager')
+                    const salesUsed = f.salesUsed ?? usage(db, f.id, 'Sales Executive')
+                    return (
+                      <tr key={f.id} onClick={() => open({ type: 'firm', id: f.id })}>
+                        <td>
+                          <button className="textBtn">
+                            <Person name={f.name} sub={'Since ' + dateText(f.created, true)} />
+                          </button>
+                        </td>
+                        <td>{f.managers ? mgrUsed + ' / ' + f.managers : 'Disabled'}</td>
+                        <td>
+                          {salesUsed} / {f.sales}
+                        </td>
+                        <td>{rupees(cost(f))}</td>
+                        <td>
+                          <Badge value={f.active ? 'Active' : 'Suspended'} />
+                        </td>
+                        <td>
+                          <ChevronRight size={16} />
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+            {!dash && !report && totalFirmsCount > pageSize && (
+              <Pager total={totalFirmsCount} index={pageIndex} set={setPageIndex} size={pageSize} />
+            )}
+          </>
         )}
       </section>
     </>
   )
 }
-export function FirmDetails({ org }: { org: Firm }) {
-  const { db, user, commit, open } = useApp()
-  const owner = db.users.find((u) => u.firm === org.id && u.role === 'Firm')
+
+export function FirmDetails({ firmId, initial }: { firmId: string; initial?: Firm }) {
+  const { db, open, toast, syncFirms, refreshWorkspace } = useApp()
+  const [org, setOrg] = useState<Firm | undefined>(
+    () => initial || db.firms.find((f) => f.id === firmId),
+  )
+  const [loading, setLoading] = useState(!org)
+
+  useEffect(() => {
+    let active = true
+    fetchAdminFirm(firmId)
+      .then((fresh) => {
+        if (!active) return
+        setOrg(fresh)
+        syncFirms([fresh])
+      })
+      .catch((e) => {
+        if (active && !org && e instanceof ApiError) toast(e.message, true)
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [firmId, syncFirms, toast])
+
+  if (!org) {
+    return (
+      <Modal title={loading ? 'Loading firm…' : 'Record unavailable'} big>
+        <p className="modalBody">
+          {loading
+            ? 'Loading firm details and live seat capacity…'
+            : 'This firm is no longer available in your workspace.'}
+        </p>
+      </Modal>
+    )
+  }
+
+  const owner = org.owner || db.users.find((u) => u.firm === org.id && u.role === 'Firm')
+
   function toggle() {
+    if (!org) return
+    const nextActive = !org.active
     open({
       type: 'confirm',
       title: org.active ? 'Suspend firm access?' : 'Restore firm access?',
@@ -198,18 +344,25 @@ export function FirmDetails({ org }: { org: Firm }) {
         : 'All active accounts at ' + org.name + ' will regain access.',
       ok: org.active ? 'Suspend' : 'Restore',
       danger: org.active,
-      run: () =>
-        commit((next) => {
-          replaceById(next.firms, { ...org, active: !org.active })
-          record(next, user, org.active ? 'Suspended a firm' : 'Restored a firm', org.name)
-        }, 'Firm access updated'),
+      run: async () => {
+        try {
+          const updated = await setAdminFirmAccess(org.id, nextActive)
+          syncFirms([updated])
+          await refreshWorkspace()
+          open(null)
+          toast('Firm access updated')
+        } catch (e) {
+          toast(e instanceof ApiError ? e.message : 'Unable to update firm access.', true)
+        }
+      },
     })
   }
+
   return (
     <Modal title={org.name} sub={'Created on ' + dateText(org.created, true)} big>
       <div className="modalBody stack">
         <div className="between">
-          <Person user={owner} sub={owner?.email} />
+          <Person user={owner} name={owner?.name || org.name} sub={owner?.email} />
           <Badge value={org.active ? 'Active' : 'Suspended'} />
         </div>
         <section className="card">
@@ -229,14 +382,17 @@ export function FirmDetails({ org }: { org: Firm }) {
     </Modal>
   )
 }
-export function FirmForm({ org }: { org?: Firm }) {
-  const { db, user, commit } = useApp()
+
+export function FirmForm({ firmId, org: initialOrg }: { firmId?: string; org?: Firm }) {
+  const { db, open, toast, syncFirms, refreshWorkspace } = useApp()
+  const existing = initialOrg || (firmId ? db.firms.find((f) => f.id === firmId) : undefined)
   const [draft, set] = useState<Firm>(
-    () => org || { id: uid(), name: '', active: true, created: day(), managers: 0, sales: 5 },
+    () => existing || { id: uid(), name: '', active: true, created: day(), managers: 0, sales: 5 },
   )
   const [owner, edit] = useState<User>(
     () =>
-      db.users.find((u) => u.firm === org?.id && u.role === 'Firm') || {
+      existing?.owner ||
+      (existing ? db.users.find((u) => u.firm === existing.id && u.role === 'Firm') : undefined) || {
         id: uid(),
         role: 'Firm',
         firm: draft.id,
@@ -247,32 +403,78 @@ export function FirmForm({ org }: { org?: Firm }) {
       },
   )
   const [error, err] = useState('')
-  const minManagers = usage(db, draft.id, 'Manager'),
-    minSales = Math.max(1, usage(db, draft.id, 'Sales Executive'))
-  function submit(e: FormEvent) {
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    if (!firmId) return
+    let active = true
+    fetchAdminFirm(firmId)
+      .then((fresh) => {
+        if (!active) return
+        set(fresh)
+        if (fresh.owner) edit(fresh.owner)
+        syncFirms([fresh])
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [firmId, syncFirms])
+
+  const minManagers = draft.managersUsed ?? usage(db, draft.id, 'Manager')
+  const minSales = Math.max(1, draft.salesUsed ?? usage(db, draft.id, 'Sales Executive'))
+
+  async function submit(e: FormEvent) {
     e.preventDefault()
-    const f = { ...draft, name: draft.name.trim() },
-      account = { ...owner, email: owner.email.toLowerCase().trim(), name: owner.name.trim() }
-    if (f.name.length < 2 || account.name.length < 2) return err('Enter a firm name and a contact name.')
-    if (db.firms.some((row) => row.id !== f.id && row.name.toLowerCase() === f.name.toLowerCase()))
-      return err('That firm name is already in use.')
-    if (db.users.some((row) => row.id !== account.id && row.email.toLowerCase() === account.email))
-      return err('That email is already in use.')
-    if (f.managers < minManagers || f.sales < minSales)
-      return err('Capacity cannot be lower than the number of active users.')
-    commit(
-      (next) => {
-        replaceById(next.firms, f)
-        replaceById(next.users, account)
-        record(next, user, org ? 'Updated a firm' : 'Created a firm', f.name)
-      },
-      org ? 'Firm updated' : 'Firm created',
-      { type: 'firm', id: f.id },
-    )
+    const cleanName = draft.name.trim()
+    const cleanContact = owner.name.trim()
+    const cleanEmail = owner.email.toLowerCase().trim()
+
+    if (cleanName.length < 2 || cleanContact.length < 2) {
+      err('Enter a firm name and a contact name.')
+      return
+    }
+    if (draft.managers < minManagers || draft.sales < minSales) {
+      err('Capacity cannot be lower than the number of active users.')
+      return
+    }
+    err('')
+    setSaving(true)
+    try {
+      const payload = {
+        name: cleanName,
+        contactName: cleanContact,
+        accountEmail: cleanEmail,
+        managerSeats: draft.managers,
+        salesSeats: draft.sales,
+      }
+      const saved =
+        firmId || existing
+          ? await updateAdminFirm(firmId || existing!.id, payload)
+          : await createAdminFirm(payload)
+      const enriched: Firm = {
+        ...saved,
+        owner: saved.owner || {
+          ...owner,
+          firm: saved.id,
+          name: cleanContact,
+          email: cleanEmail,
+        },
+      }
+      syncFirms([enriched])
+      await refreshWorkspace()
+      toast(firmId || existing ? 'Firm updated' : 'Firm created')
+      open({ type: 'firm', id: enriched.id })
+    } catch (e) {
+      err(e instanceof ApiError ? e.message : 'Unable to save firm.')
+    } finally {
+      setSaving(false)
+    }
   }
+
   return (
     <Modal
-      title={org ? 'Edit firm' : 'Add firm'}
+      title={firmId || existing ? 'Edit firm' : 'Add firm'}
       sub="Configure the firm account and purchased capacity."
       big
     >
@@ -328,11 +530,14 @@ export function FirmForm({ org }: { org?: Firm }) {
           </Field>
           <div className="callout between wide">
             <strong>Monthly plan</strong>
-            <h2>{rupees(cost(draft))}</h2>
+            <h2>{rupees(draft.managers * 5000 + draft.sales * 2000)}</h2>
           </div>
           <ErrorText error={error} />
         </div>
-        <FormActions ok={org ? 'Save changes' : 'Create firm'} />
+        <FormActions
+          ok={saving ? 'Saving…' : firmId || existing ? 'Save changes' : 'Create firm'}
+          disabled={saving}
+        />
       </form>
     </Modal>
   )

@@ -1,5 +1,15 @@
 import { createContext, useContext } from 'react'
-import { sources, stages, type Data, type User, type Page, type forUser } from './model'
+import {
+  sources,
+  stages,
+  type Data,
+  type Entry,
+  type Firm,
+  type User,
+  type Page,
+  type forUser,
+} from './model'
+import type { SessionPayload } from './api'
 
 export type View =
   | {
@@ -17,17 +27,16 @@ export type View =
       channel?: string
     }
   | {
-      type:
-        | 'switch'
-        | 'notifications'
-        | 'search'
-        | 'install'
-        | 'logout'
-        | 'leadNew'
-        | 'memberNew'
-        | 'firmNew'
+      type: 'notifications' | 'search' | 'install' | 'logout' | 'leadNew' | 'memberNew' | 'firmNew'
     }
-  | { type: 'confirm'; title: string; message: string; ok: string; run: () => void; danger?: boolean }
+  | {
+      type: 'confirm'
+      title: string
+      message: string
+      ok: string
+      run: () => unknown
+      danger?: boolean
+    }
 
 export interface Filters {
   source?: string
@@ -88,13 +97,21 @@ interface AppState extends ReturnType<typeof forUser> {
   page: Page
   filters: Filters
   now: number
+  permissions: string[]
+  allowedPages: Page[]
+  dataRevision: number
+  adminAlerts: { unread: boolean; events: Entry[] }
   go: (page: Page, filters?: Filters) => void
   open: (view: View | null) => void
   toast: (s: string, error?: boolean) => void
   commit: (update: (db: Data) => void, success: string, next?: View | null) => boolean
   who: (id: string) => User | undefined
-  signin: (id: string) => Promise<boolean>
-  logout: () => void
+  establishSession: (session: SessionPayload) => void
+  updateUser: (user: User) => void
+  syncFirms: (firms: Firm[]) => void
+  refreshWorkspace: () => Promise<void>
+  markAlertsRead: () => Promise<void>
+  logout: () => Promise<void>
 }
 export const Context = createContext<AppState>(null!)
 export const useApp = () => useContext(Context)

@@ -1,17 +1,25 @@
 'use client'
 
-import { Component, Fragment, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
+import {
+  Component,
+  Fragment,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import {
   Activity as Pulse,
-  ArrowRightLeft,
+  AlertCircle,
   Bell,
   Building2,
   CalendarClock,
   ChartNoAxesCombined,
   CheckCircle2,
   ChevronDown,
-  ChevronsUpDown,
   CircleHelp,
   ContactRound,
   Download,
@@ -24,17 +32,40 @@ import {
   ShieldCheck,
   UsersRound,
   X,
-  AlertCircle,
   type LucideIcon,
 } from 'lucide-react'
-import { available, day, forUser, storageKey, type Data, type Page, type User } from './model'
+import {
+  day,
+  forUser,
+  replaceById,
+  type Data,
+  type Entry,
+  type Firm,
+  type Page,
+  type User,
+} from './model'
 import { Context, currentPage, pageUrl, readFilters, useApp, type Filters, type View } from './context'
-import { acquire, readData, signOut, watchSession } from './session'
+import { clearLegacyMockStorage, emptyData } from './session'
+import {
+  ApiError,
+  fetchAdminNotifications,
+  fetchAdminOverview,
+  fetchCrmActivity,
+  fetchCrmLeads,
+  fetchCrmNotifications,
+  fetchCrmTeam,
+  fetchMe,
+  logoutSession,
+  markAdminNotificationsRead,
+  markCrmNotificationsRead,
+  onSessionRevoked,
+  type SessionPayload,
+} from './api'
 import { Button, Empty, FormActions, IconButton, Logo, Menu, Modal, Person, Skeleton } from './ui'
 import { Contact, LeadDetails, LeadForm, Schedule } from './leadDialogs'
 import { MemberDetails, MemberForm } from './team'
 import { FirmDetails, FirmForm } from './admin'
-import { AccountPicker, GlobalSearch, Install, Notifications, useAlerts } from './account'
+import { GlobalSearch, Install, Notifications, SignIn, useAlerts } from './account'
 import { ThemeToggle } from './appearance'
 
 const icons: Record<Page, LucideIcon> = {
@@ -48,11 +79,23 @@ const icons: Record<Page, LucideIcon> = {
   Settings: Gear,
   'Help & support': CircleHelp,
 }
-const extras: Page[] = ['Settings', 'Help & support']
+const extraPages = (admin: boolean): Page[] => (admin ? ['Settings'] : ['Settings', 'Help & support'])
+
+const fallbackUser: User = {
+  id: '',
+  firm: '',
+  name: '',
+  email: '',
+  role: 'Firm',
+  manager: '',
+  active: true,
+}
 
 function Shell({ children }: { children: ReactNode }) {
   const { user, pages, page, org, open, go, leads, firm, admin } = useApp()
-  const [collapsed, set] = useState(localStorage.getItem('relay-nav') === 'small')
+  const [collapsed, set] = useState(
+    () => typeof window !== 'undefined' && localStorage.getItem('relay-nav') === 'small',
+  )
   const [drawer, show] = useState(false)
   const { unread } = useAlerts()
   const date = day()
@@ -71,10 +114,6 @@ function Shell({ children }: { children: ReactNode }) {
     document.addEventListener('keydown', close)
     return () => document.removeEventListener('keydown', close)
   }, [])
-  const choose = () => {
-    show(false)
-    open({ type: 'switch' })
-  }
   const nav = (p: Page) => {
     const Icon = icons[p]
     return (
@@ -96,11 +135,10 @@ function Shell({ children }: { children: ReactNode }) {
   }
   const bottom = pages.slice(0, 4)
   const workspace = (
-    <button className="workspace" title="Switch workspace" onClick={choose}>
+    <div className="workspace">
       <span className="building">{admin ? <ShieldCheck size={18} /> : <Building2 size={18} />}</span>
       <strong>{org?.name || 'Relay Admin'}</strong>
-      <ChevronDown size={15} />
-    </button>
+    </div>
   )
   return (
     <div className={'shell ' + (collapsed ? 'collapsed ' : '') + (drawer ? 'drawer' : '')}>
@@ -150,13 +188,7 @@ function Shell({ children }: { children: ReactNode }) {
             </button>
           )}
           <div className="navLabel">Preferences</div>
-          {extras.map(nav)}
-          <div className="rule" />
-          <button className="navItem switchBtn" title="Switch role" onClick={choose}>
-            <ArrowRightLeft size={18} />
-            <span>Switch role</span>
-            <ChevronsUpDown size={15} />
-          </button>
+          {extraPages(admin).map(nav)}
         </div>
       </aside>
       <div className="content" inert={drawer}>
@@ -178,7 +210,9 @@ function Shell({ children }: { children: ReactNode }) {
           >
             <Search size={18} />
             <span>Search anything...</span>
-            <kbd>{navigator.platform.includes('Mac') ? '⌘ K' : 'Ctrl K'}</kbd>
+            <kbd>
+              {typeof navigator !== 'undefined' && navigator.platform.includes('Mac') ? '⌘ K' : 'Ctrl K'}
+            </kbd>
           </button>
           <div className="topbarTools">
             <ThemeToggle />
@@ -194,7 +228,6 @@ function Shell({ children }: { children: ReactNode }) {
             className="account"
             items={[
               { text: 'Settings', icon: Gear, run: () => go('Settings') },
-              { text: 'Switch role', icon: ArrowRightLeft, run: choose },
               ...(!admin && !firm
                 ? [{ text: 'Install app', icon: Download, run: () => open({ type: 'install' }) }]
                 : []),
@@ -218,15 +251,45 @@ function Shell({ children }: { children: ReactNode }) {
     </div>
   )
 }
+
+function ConfirmDialog({
+  title,
+  message,
+  ok,
+  danger,
+  run,
+}: {
+  title: string
+  message: string
+  ok: string
+  danger?: boolean
+  run: () => unknown
+}) {
+  const [busy, setBusy] = useState(false)
+  async function confirm() {
+    setBusy(true)
+    try {
+      await run()
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Modal title={title}>
+      <p className="modalBody">{message}</p>
+      <FormActions ok={ok} danger={danger} disabled={busy} onOk={confirm} />
+    </Modal>
+  )
+}
+
 function Overlay({ view: v }: { view: View }) {
   const { db, admin, firm, team, leads, logout, user } = useApp()
+  const [loggingOut, setLoggingOut] = useState(false)
   const id = 'id' in v ? v.id : ''
   const lead = leads.find((l) => l.id === id)
   const member = team.find((u) => u.id === id && u.id !== user.id)
-  const org = admin && db.firms.find((f) => f.id === id)
+  const org = admin ? db.firms.find((f) => f.id === id) : undefined
   switch (v.type) {
-    case 'switch':
-      return <AccountPicker />
     case 'notifications':
       return <Notifications />
     case 'search':
@@ -236,16 +299,23 @@ function Overlay({ view: v }: { view: View }) {
     case 'logout':
       return (
         <Modal title="Log out of Relay?">
-          <p className="modalBody">You can sign back in with your demo account at any time.</p>
-          <FormActions ok="Log out" danger onOk={logout} />
+          <p className="modalBody">
+            You can sign back in with your email and verification code at any time.
+          </p>
+          <FormActions
+            ok="Log out"
+            danger
+            disabled={loggingOut}
+            onOk={async () => {
+              setLoggingOut(true)
+              await logout()
+            }}
+          />
         </Modal>
       )
     case 'confirm':
       return (
-        <Modal title={v.title}>
-          <p className="modalBody">{v.message}</p>
-          <FormActions ok={v.ok} danger={v.danger} onOk={v.run} />
-        </Modal>
+        <ConfirmDialog title={v.title} message={v.message} ok={v.ok} danger={v.danger} run={v.run} />
       )
     case 'leadNew':
       if (!admin) return <LeadForm />
@@ -273,10 +343,10 @@ function Overlay({ view: v }: { view: View }) {
       if (firm) return <MemberForm />
       break
     case 'firm':
-      if (org) return <FirmDetails org={org} />
+      if (admin && id) return <FirmDetails firmId={id} initial={org} />
       break
     case 'editFirm':
-      if (org) return <FirmForm org={org} />
+      if (admin && id) return <FirmForm firmId={id} org={org} />
       break
     case 'firmNew':
       if (admin) return <FirmForm />
@@ -288,21 +358,174 @@ function Overlay({ view: v }: { view: View }) {
     </Modal>
   )
 }
+
 function App({ children }: { children: ReactNode }) {
   const router = useRouter()
   const pathname = usePathname()
   const search = useSearchParams()
   const page = currentPage(pathname)
   const [revision, refresh] = useState(0)
-  const [db, setDb] = useState<Data | null>(null)
-  const [account, setAccount] = useState(''),
-    [error, err] = useState(''),
-    [ready, setReady] = useState(false)
+  const [dataRevision, bumpData] = useState(0)
+  const [db, setDb] = useState<Data>(emptyData)
+  const [sessionUser, setSessionUser] = useState<User | null>(null)
+  const [permissions, setPermissions] = useState<string[]>([])
+  const [allowedPages, setAllowedPages] = useState<Page[]>([])
+  const [adminAlerts, setAdminAlerts] = useState<{ unread: boolean; events: Entry[] }>({
+    unread: false,
+    events: [],
+  })
+  const [error, err] = useState('')
+  const [ready, setReady] = useState(false)
   const [view, open] = useState<View | null>(null)
   const [notice, setNotice] = useState<{ message: string; error: boolean } | null>(null)
-  const [now, setNow] = useState(Date.now())
-  const [fatal, setFatal] = useState(false)
-  const toast = (message: string, error = false) => setNotice({ message, error })
+  const [now, setNow] = useState(() => Date.now())
+
+  const toast = useCallback((message: string, isError = false) => {
+    setNotice({ message, error: isError })
+  }, [])
+
+  const syncFirms = useCallback((incoming: Firm[]) => {
+    if (!incoming.length) return
+    setDb((prev) => {
+      const nextFirms = [...prev.firms]
+      const nextUsers = [...prev.users]
+      for (const f of incoming) {
+        const existing = nextFirms.find((row) => row.id === f.id)
+        replaceById(nextFirms, {
+          ...existing,
+          ...f,
+          owner: f.owner || existing?.owner,
+          managersUsed: f.managersUsed ?? existing?.managersUsed,
+          salesUsed: f.salesUsed ?? existing?.salesUsed,
+          monthlyPlanInr: f.monthlyPlanInr ?? existing?.monthlyPlanInr,
+        })
+        if (f.owner?.id) replaceById(nextUsers, f.owner)
+      }
+      return { ...prev, firms: nextFirms, users: nextUsers }
+    })
+  }, [])
+
+  const loadWorkspaceData = useCallback(
+    async (activeUser: User) => {
+      if (activeUser.role === 'Super Admin') {
+        const [overviewRes, notifRes] = await Promise.allSettled([
+          fetchAdminOverview(),
+          fetchAdminNotifications(),
+        ])
+        if (overviewRes.status === 'fulfilled') {
+          syncFirms(overviewRes.value.recentFirms)
+        }
+        if (notifRes.status === 'fulfilled') {
+          setAdminAlerts(notifRes.value)
+        }
+        bumpData((v) => v + 1)
+      } else {
+        const canReadTeam = activeUser.role === 'Firm' || activeUser.role === 'Manager'
+        const [teamRes, leadsRes, activityRes, notifRes] = await Promise.allSettled([
+          canReadTeam ? fetchCrmTeam() : Promise.resolve(null),
+          fetchCrmLeads(),
+          fetchCrmActivity(),
+          fetchCrmNotifications(),
+        ])
+
+        setDb((prev) => {
+          const nextUsers = [...prev.users]
+          replaceById(nextUsers, activeUser)
+          const nextFirms = [...prev.firms]
+
+          if (teamRes.status === 'fulfilled' && teamRes.value) {
+            for (const member of teamRes.value.members) {
+              replaceById(nextUsers, { ...member, firm: member.firm || activeUser.firm })
+            }
+            if (teamRes.value.firm) {
+              replaceById(nextFirms, teamRes.value.firm)
+            } else if (activeUser.role === 'Firm') {
+              const currentFirm = nextFirms.find((f) => f.id === activeUser.firm)
+              if (currentFirm) {
+                const activeMgrs = teamRes.value.members.filter(
+                  (m) => m.role === 'Manager' && m.active,
+                ).length
+                const activeSales = teamRes.value.members.filter(
+                  (m) => m.role === 'Sales Executive' && m.active,
+                ).length
+                replaceById(nextFirms, {
+                  ...currentFirm,
+                  managersUsed: activeMgrs,
+                  salesUsed: activeSales,
+                })
+              }
+            }
+          }
+
+          const nextLeads =
+            leadsRes.status === 'fulfilled'
+              ? leadsRes.value.map((l) => ({ ...l, firm: l.firm || activeUser.firm }))
+              : prev.leads
+
+          const nextEvents =
+            activityRes.status === 'fulfilled'
+              ? activityRes.value.map((e) => ({ ...e, firm: e.firm || activeUser.firm }))
+              : prev.events
+
+          return {
+            firms: nextFirms,
+            users: nextUsers,
+            leads: nextLeads,
+            events: nextEvents,
+          }
+        })
+
+        if (notifRes.status === 'fulfilled') {
+          setAdminAlerts(notifRes.value)
+        }
+        bumpData((v) => v + 1)
+      }
+    },
+    [syncFirms],
+  )
+
+  const establishSession = useCallback(
+    (payload: SessionPayload) => {
+      setSessionUser(payload.user)
+      setPermissions(payload.permissions)
+      setAllowedPages(payload.allowedPages)
+      setDb(() => {
+        const fresh = emptyData()
+        fresh.users.push(payload.user)
+        if (payload.firm) fresh.firms.push(payload.firm)
+        return fresh
+      })
+      err('')
+      void loadWorkspaceData(payload.user)
+    },
+    [loadWorkspaceData],
+  )
+
+  const updateUser = useCallback((updated: User) => {
+    setSessionUser(updated)
+    setDb((prev) => {
+      const nextUsers = [...prev.users]
+      replaceById(nextUsers, updated)
+      return { ...prev, users: nextUsers }
+    })
+  }, [])
+
+  const refreshWorkspace = useCallback(async () => {
+    if (!sessionUser) return
+    await loadWorkspaceData(sessionUser)
+  }, [sessionUser, loadWorkspaceData])
+
+  const markAlertsRead = useCallback(async () => {
+    if (sessionUser?.role === 'Super Admin') {
+      await markAdminNotificationsRead()
+      setAdminAlerts((prev) => ({ ...prev, unread: false }))
+    } else if (sessionUser) {
+      localStorage.setItem('relay-seen-' + sessionUser.id, String(Date.now()))
+      setAdminAlerts((prev) => ({ ...prev, unread: false }))
+      await markCrmNotificationsRead().catch(() => {})
+    }
+  }, [sessionUser])
+
   function go(destination: Page, filters: Filters = {}) {
     open(null)
     const url = pageUrl(destination, filters)
@@ -310,163 +533,148 @@ function App({ children }: { children: ReactNode }) {
     else router.push(url)
     window.scrollTo(0, 0)
   }
-  function logout() {
-    signOut()
-    sessionStorage.setItem('relay-user', 'out')
-    localStorage.setItem('relay-visit', 'out')
-    setAccount('')
-    err('')
+
+  const clearClientSession = useCallback((message = '') => {
+    setSessionUser(null)
+    setPermissions([])
+    setAllowedPages([])
+    setAdminAlerts({ unread: false, events: [] })
+    setDb(emptyData())
     open(null)
     setNotice(null)
+    err(message)
+  }, [])
+
+  async function logout() {
+    await logoutSession()
+    clearClientSession('')
     router.replace('/')
   }
+
   useEffect(() => {
-    // Bookmarks created by the earlier hash-based app still reach the same workspace.
+    onSessionRevoked((_code, message) => {
+      clearClientSession(message || 'Your session has ended. Sign in again to continue.')
+      router.replace('/')
+    })
+    return () => onSessionRevoked(null)
+  }, [clearClientSession, router])
+
+  useEffect(() => {
     const hash = location.hash.slice(1)
     const legacy = hash === 'dashboard' ? 'Dashboard' : hash && currentPage('/' + hash)
     if (legacy && location.pathname === '/') router.replace(pageUrl(legacy))
   }, [router])
+
   useEffect(() => {
     open(null)
   }, [pathname, search])
+
   useEffect(() => {
     let mounted = true
-    const stopWatching = watchSession()
+    clearLegacyMockStorage()
     async function init() {
-      if (!mounted) return
       try {
-        const data = readData()
-        setDb(data)
-        const id = sessionStorage.getItem('relay-user') || localStorage.getItem('relay-visit') || 'f0u0'
-        if (data.users.some((u) => u.id === id && available(data, u))) {
-          if (await acquire(id)) {
-            sessionStorage.setItem('relay-user', id)
-            setAccount(id)
-          } else err('Already logged in. Log out of the other window or choose another account.')
+        const session = await fetchMe()
+        if (!mounted) return
+        establishSession(session)
+      } catch (e) {
+        if (!mounted) return
+        if (e instanceof ApiError && (e.code === 'FIRM_SUSPENDED' || e.code === 'ACCOUNT_INACTIVE')) {
+          err(e.message)
         }
-      } catch {
-        setFatal(true)
-      }
-      if (mounted) setReady(true)
-    }
-    // Strict Mode can mount, clean up and mount again before the first frame.
-    // Delay claiming the account until that cycle has finished.
-    queueMicrotask(init)
-    const sync = (e: StorageEvent) => {
-      if (e.key === storageKey) {
-        try {
-          const latest = readData()
-          setDb(latest)
-          // Keep unrelated in-progress forms open across local workspace updates.
-          if (e.oldValue) {
-            const previous: Data = JSON.parse(e.oldValue)
-            const changed = (id: string) => {
-              const find = (d: Data) =>
-                d.leads.find((l) => l.id === id) ||
-                d.users.find((u) => u.id === id) ||
-                d.firms.find((f) => f.id === id)
-              return JSON.stringify(find(previous)) !== JSON.stringify(find(latest))
-            }
-            open((v) => (v && (('id' in v && v.id && changed(v.id)) || v.type === 'confirm') ? null : v))
-          }
-        } catch {
-          setFatal(true)
-        }
+      } finally {
+        if (mounted) setReady(true)
       }
     }
+    void init()
     const timer = window.setInterval(() => setNow(Date.now()), 15000)
-    window.addEventListener('storage', sync)
     return () => {
       mounted = false
-      stopWatching()
       clearInterval(timer)
-      window.removeEventListener('storage', sync)
     }
-  }, [])
+  }, [establishSession])
+
+  useEffect(() => {
+    if (sessionUser?.role !== 'Super Admin') return
+    const poll = window.setInterval(() => {
+      fetchAdminNotifications()
+        .then(setAdminAlerts)
+        .catch(() => {})
+    }, 30000)
+    return () => clearInterval(poll)
+  }, [sessionUser?.id, sessionUser?.role])
+
   useEffect(() => {
     if (process.env.NODE_ENV !== 'production' || !('serviceWorker' in navigator)) return
-    navigator.serviceWorker.register('/sw.js').catch(() => {
-      toast('Offline access is unavailable. You can keep working online.', true)
-    })
+    navigator.serviceWorker.register('/sw.js').catch(() => {})
   }, [])
+
   useEffect(() => {
     if (!notice) return
     const timer = setTimeout(() => setNotice(null), 3500)
     return () => clearTimeout(timer)
   }, [notice])
+
   useEffect(() => {
     function keyboard(e: KeyboardEvent) {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
-        if (account && !view) open({ type: 'search' })
+        if (sessionUser && !view) open({ type: 'search' })
       }
     }
     document.addEventListener('keydown', keyboard)
     return () => document.removeEventListener('keydown', keyboard)
-  }, [account, view])
-  const current = db?.users.find((u) => u.id === account)
-  const valid = !!current && !!db && available(db, current)
-  useEffect(() => {
-    if (account && !valid) {
-      logout()
-      err('Account access has been suspended.')
-    }
-  }, [valid, account])
-  const user =
-    current ||
-    db?.users.find((u) => u.id === 'f0u0' && available(db, u)) ||
-    db?.users.find((u) => u.role === 'Firm' && available(db, u)) ||
-    db?.users[0]
-  const scope = useMemo(() => (db && user ? forUser(db, user) : null), [db, user])
-  const blocked = valid && !!page && !!scope && ![...scope.pages, ...extras].includes(page)
+  }, [sessionUser, view])
+
+  const valid = !!sessionUser
+  const user = sessionUser || fallbackUser
+  const scope = useMemo(() => {
+    const base = forUser(db, user)
+    if (!allowedPages.length) return base
+    const mainAllowed = base.pages.filter((p) => allowedPages.includes(p))
+    return mainAllowed.length ? { ...base, pages: mainAllowed } : base
+  }, [db, user, allowedPages])
+
+  const permittedPages = useMemo(
+    () => [...scope.pages, ...extraPages(scope.admin)],
+    [scope.pages, scope.admin],
+  )
+  const blocked = valid && !!page && !permittedPages.includes(page)
+
   useEffect(() => {
     if (blocked) router.replace('/')
     else if (page && ready) document.title = (valid ? page : 'Sign in') + ' · Relay CRM'
   }, [blocked, router, page, ready, valid])
+
   if (!page) return children
-  if (fatal || (db && !user)) return <Failure />
-  if (!ready || !db || !user || !scope || blocked) return <Skeleton />
-  async function signin(id: string) {
-    const latest = readData()
-    if (!latest.users.some((u) => u.id === id && available(latest, u)) || !(await acquire(id)))
-      return false
-    sessionStorage.setItem('relay-user', id)
-    localStorage.setItem('relay-visit', id)
-    setDb(latest)
-    setAccount(id)
-    err('')
-    go('Dashboard')
-    toast('Signed in as ' + latest.users.find((u) => u.id === id)?.name)
-    return true
-  }
+  if (!ready || blocked) return <Skeleton />
+
   function commit(update: (d: Data) => void, success: string, next: View | null = null) {
     try {
-      const updated = readData()
-      update(updated)
-      localStorage.setItem(storageKey, JSON.stringify(updated))
-      setDb(updated)
+      setDb((prev) => {
+        const clone: Data = {
+          firms: [...prev.firms],
+          users: [...prev.users],
+          leads: [...prev.leads],
+          events: [...prev.events],
+        }
+        update(clone)
+        return clone
+      })
       setNow(Date.now())
       open(next)
       toast(success)
       return true
     } catch (e) {
-      const msg =
-        e instanceof Error && !(e instanceof DOMException)
-          ? e.message
-          : 'Could not save. Check available browser storage.'
-      if (view)
-        open({
-          type: 'confirm',
-          title: 'Unable to save',
-          message: msg,
-          ok: 'Go back',
-          run: () => open(view),
-        })
-      else toast(msg, true)
+      const msg = e instanceof Error ? e.message : 'Unable to complete action.'
+      toast(msg, true)
       return false
     }
   }
-  const who = (id: string): User | undefined => db.users.find((u) => u.id === id && u.firm === user.firm)
+
+  const who = (id: string): User | undefined =>
+    db.users.find((u) => u.id === id && (user.role === 'Super Admin' || u.firm === user.firm))
+
   return (
     <Context.Provider
       value={{
@@ -476,12 +684,20 @@ function App({ children }: { children: ReactNode }) {
         user,
         page,
         filters: readFilters(search, scope.team),
+        permissions,
+        allowedPages,
+        dataRevision,
+        adminAlerts,
         go,
         open,
         commit,
         toast,
         who,
-        signin,
+        establishSession,
+        updateUser,
+        syncFirms,
+        refreshWorkspace,
+        markAlertsRead,
         logout,
       }}
     >
@@ -490,7 +706,7 @@ function App({ children }: { children: ReactNode }) {
           <Fragment key={pathname + '?' + search + ':' + revision}>{children}</Fragment>
         </Shell>
       ) : (
-        <AccountPicker login error={error} key={error} />
+        <SignIn error={error} key={error} />
       )}
       {valid && view && <Overlay key={view.type + ('id' in view ? view.id : '')} view={view} />}
       {notice && (
@@ -502,6 +718,7 @@ function App({ children }: { children: ReactNode }) {
     </Context.Provider>
   )
 }
+
 function Failure() {
   return (
     <main className="login">
@@ -509,7 +726,7 @@ function Failure() {
         <Empty
           icon={AlertCircle}
           title="Workspace unavailable"
-          text="Check your browser’s site data and storage settings, then try again."
+          text="Check your connection or browser settings, then try again."
         >
           <Button onClick={() => location.reload()}>Try again</Button>
         </Empty>
@@ -517,6 +734,7 @@ function Failure() {
     </main>
   )
 }
+
 class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false }
   static getDerivedStateFromError() {
