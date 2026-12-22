@@ -2,6 +2,7 @@ import { createContext, useContext } from 'react'
 import {
   sources,
   stages,
+  type Branch,
   type Data,
   type Entry,
   type Firm,
@@ -20,6 +21,8 @@ export type View =
         | 'complete'
         | 'details'
         | 'member'
+        | 'branch'
+        | 'editBranch'
         | 'editFirm'
         | 'firm'
         | 'contact'
@@ -27,7 +30,15 @@ export type View =
       channel?: string
     }
   | {
-      type: 'notifications' | 'search' | 'install' | 'logout' | 'leadNew' | 'memberNew' | 'firmNew'
+      type:
+        | 'notifications'
+        | 'search'
+        | 'install'
+        | 'logout'
+        | 'leadNew'
+        | 'memberNew'
+        | 'branchNew'
+        | 'firmNew'
     }
   | {
       type: 'confirm'
@@ -42,6 +53,7 @@ export interface Filters {
   source?: string
   stage?: string
   owner?: string
+  branch?: string
   period?: number
   due?: string
   query?: string
@@ -52,6 +64,7 @@ export const destinations: Record<Page, string> = {
   Dashboard: '/',
   Leads: '/leads/',
   'Follow-ups': '/follow-ups/',
+  Branches: '/branches/',
   Team: '/team/',
   Reports: '/reports/',
   Activity: '/activity/',
@@ -74,7 +87,11 @@ export function pageUrl(page: Page, filters: Filters = {}) {
 }
 
 // Only accept drill-down values available in this account's own filters.
-export function readFilters(params: Pick<URLSearchParams, 'get'>, team: User[]): Filters {
+export function readFilters(
+  params: Pick<URLSearchParams, 'get'>,
+  team: User[],
+  branches: Branch[] = [],
+): Filters {
   const option = (name: keyof Filters, choices: string[]) => choices.find((v) => v === params.get(name))
   const period = Number(params.get('period'))
   return {
@@ -87,8 +104,17 @@ export function readFilters(params: Pick<URLSearchParams, 'get'>, team: User[]):
       'owner',
       team.map((u) => u.id),
     ),
+    branch: option(
+      'branch',
+      branches.map((b) => b.id),
+    ),
     query: params.get('query')?.slice(0, 200),
   }
+}
+
+export function matchBranch(itemBranch: string | undefined, filterBranch: string): boolean {
+  if (!filterBranch) return true
+  return itemBranch === filterBranch
 }
 
 interface AppState extends ReturnType<typeof forUser> {
@@ -106,6 +132,7 @@ interface AppState extends ReturnType<typeof forUser> {
   toast: (s: string, error?: boolean) => void
   commit: (update: (db: Data) => void, success: string, next?: View | null) => boolean
   who: (id: string) => User | undefined
+  branchName: (id?: string) => string
   establishSession: (session: SessionPayload) => void
   updateUser: (user: User) => void
   syncFirms: (firms: Firm[]) => void

@@ -10,6 +10,7 @@ const ALLOWED_PAGES = {
     'Leads',
     'Follow-ups',
     'Team',
+    'Branches',
     'Reports',
     'Activity',
     'Settings',
@@ -124,6 +125,7 @@ export function createTestBackendState() {
   ]
   return {
     firms,
+    branches: [],
     users,
     leads: [],
     events,
@@ -381,6 +383,7 @@ export async function attachApiMock(context, state = createTestBackendState()) {
           name: body.name,
           email: body.email.toLowerCase(),
           managerId: body.managerId || null,
+          branchId: body.branchId || null,
           active: true,
           remindersEnabled: true,
           notificationsSeenAt: 0,
@@ -405,6 +408,7 @@ export async function attachApiMock(context, state = createTestBackendState()) {
           .trim()
           .toLowerCase()
         if (member.role === 'Sales Executive') member.managerId = body.managerId || null
+        if ('branchId' in body) member.branchId = body.branchId || null
         return respond(200, { member })
       }
       const accessMatch = path.match(/^\/crm\/team\/([^/]+)\/access$/)
@@ -433,6 +437,54 @@ export async function attachApiMock(context, state = createTestBackendState()) {
           }
         }
         return respond(200, { member })
+      }
+    }
+
+    // TENANT CRM BRANCHES
+    if (path.startsWith('/crm/branches')) {
+      if (user.role === 'Super Admin') return err(403, 'FORBIDDEN', 'Tenant CRM access only.')
+      if (path === '/crm/branches' && method === 'GET') {
+        const items = state.branches.filter((b) => b.firmId === user.firmId)
+        return respond(200, { items })
+      }
+      if (user.role !== 'Firm') return err(403, 'FORBIDDEN', 'Only Firm Admins can manage branches.')
+      if (path === '/crm/branches' && method === 'POST') {
+        if (
+          state.branches.some(
+            (b) => b.firmId === user.firmId && b.name.toLowerCase() === body.name.trim().toLowerCase(),
+          )
+        ) {
+          return err(409, 'BRANCH_NAME_TAKEN', 'A branch with this name already exists.')
+        }
+        const branch = {
+          id: 'br-' + ++state.seq,
+          firmId: user.firmId,
+          name: body.name.trim(),
+          city: (body.city || '').trim(),
+          phone: (body.phone || '').trim(),
+          address: (body.address || '').trim(),
+          active: true,
+          createdAt: new Date().toISOString(),
+        }
+        state.branches.unshift(branch)
+        return respond(201, { branch })
+      }
+      const brAccessMatch = path.match(/^\/crm\/branches\/([^/]+)\/access$/)
+      if (brAccessMatch && method === 'PATCH') {
+        const branch = state.branches.find((b) => b.id === brAccessMatch[1] && b.firmId === user.firmId)
+        if (!branch) return err(404, 'NOT_FOUND', 'Branch not found.')
+        branch.active = Boolean(body.active)
+        return respond(200, { branch })
+      }
+      const brMatch = path.match(/^\/crm\/branches\/([^/]+)$/)
+      if (brMatch && method === 'PATCH') {
+        const branch = state.branches.find((b) => b.id === brMatch[1] && b.firmId === user.firmId)
+        if (!branch) return err(404, 'NOT_FOUND', 'Branch not found.')
+        branch.name = body.name.trim()
+        branch.city = (body.city || '').trim()
+        branch.phone = (body.phone || '').trim()
+        branch.address = (body.address || '').trim()
+        return respond(200, { branch })
       }
     }
 
@@ -480,6 +532,7 @@ export async function attachApiMock(context, state = createTestBackendState()) {
         const created = {
           id: 'lead-' + ++state.seq,
           firmId: user.firmId,
+          branchId: body.branchId || null,
           name: body.name,
           company: body.company || '',
           phone: body.phone,
@@ -559,6 +612,7 @@ export async function attachApiMock(context, state = createTestBackendState()) {
           ...(body.source !== undefined ? { source: body.source } : {}),
           ...(body.stage !== undefined ? { stage: body.stage } : {}),
           ...(body.ownerId !== undefined ? { ownerId: body.ownerId } : {}),
+          ...(body.branchId !== undefined ? { branchId: body.branchId || null } : {}),
           ...(body.notes !== undefined ? { notes: body.notes } : {}),
           ...(body.due !== undefined ? { due: body.due || '' } : {}),
           ...(body.time !== undefined ? { time: body.time } : {}),

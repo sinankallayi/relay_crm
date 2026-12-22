@@ -7,12 +7,23 @@ export type Page =
   | 'Dashboard'
   | 'Leads'
   | 'Follow-ups'
+  | 'Branches'
   | 'Team'
   | 'Reports'
   | 'Activity'
   | 'Firms'
   | 'Settings'
   | 'Help & support'
+export interface Branch {
+  id: string
+  firm: string
+  name: string
+  city: string
+  phone: string
+  address: string
+  active: boolean
+  created: string
+}
 export interface Firm {
   id: string
   name: string
@@ -28,6 +39,7 @@ export interface Firm {
 export interface User {
   id: string
   firm: string
+  branch?: string
   name: string
   email: string
   role: Role
@@ -40,6 +52,7 @@ export interface User {
 export interface Lead {
   id: string
   firm: string
+  branch?: string
   name: string
   company: string
   phone: string
@@ -57,6 +70,7 @@ export interface Lead {
 export interface Entry {
   id: string
   firm: string
+  branch?: string
   actor: string
   actorName?: string
   lead?: string
@@ -66,6 +80,7 @@ export interface Entry {
 }
 export interface Data {
   firms: Firm[]
+  branches: Branch[]
   users: User[]
   leads: Lead[]
   events: Entry[]
@@ -131,6 +146,12 @@ export const forUser = (db: Data, user: User) => {
   const events = db.events.filter(
     (e) => e.firm === user.firm && (e.lead ? ids.has(e.lead) : owners.has(e.actor)),
   )
+  const branches = admin
+    ? []
+    : db.branches.filter(
+        (b) =>
+          b.firm === user.firm && (firm || b.id === user.branch || team.some((u) => u.branch === b.id)),
+      )
   const pages: Page[] = admin
     ? ['Dashboard', 'Firms', 'Reports', 'Activity']
     : [
@@ -138,11 +159,13 @@ export const forUser = (db: Data, user: User) => {
         'Leads',
         'Follow-ups',
         ...(firm || manager ? ['Team' as const] : []),
+        ...(firm ? ['Branches' as const] : []),
         'Reports',
         'Activity',
       ]
   return {
     team,
+    branches,
     leads,
     events,
     pages,

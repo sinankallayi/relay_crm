@@ -22,7 +22,6 @@ import { useApp } from './context'
 import {
   ApiError,
   fetchAdminFirms,
-  fetchAdminNotifications,
   requestOtp,
   resendOtp,
   updateMyProfile,
@@ -422,7 +421,7 @@ export function SignIn({ error: initial = '' }: { error?: string }) {
 }
 
 export function GlobalSearch() {
-  const { admin, db, leads, user, team, open, pages, go, syncFirms } = useApp()
+  const { admin, firm, db, branches, leads, user, team, open, pages, go, syncFirms } = useApp()
   const [query, set] = useState('')
   const [remoteFirms, setRemoteFirms] = useState<Firm[] | null>(null)
 
@@ -456,6 +455,15 @@ export function GlobalSearch() {
           .filter((f) => !query.trim() || match(f.name))
           .map((f) => ({ name: f.name, sub: 'Firm', run: () => open({ type: 'firm', id: f.id }) }))
       : []),
+    ...(firm
+      ? branches
+          .filter((b) => match(b.name + b.city + b.address))
+          .map((b) => ({
+            name: b.name,
+            sub: 'Branch' + (b.city ? ' · ' + b.city : ''),
+            run: () => open({ type: 'branch', id: b.id }),
+          }))
+      : []),
     ...team
       .filter((t) => !admin && t.id !== user.id && match(t.name + t.email))
       .map((t) => ({ name: t.name, sub: t.role, run: () => open({ type: 'details', id: t.id }) })),
@@ -484,7 +492,7 @@ export function GlobalSearch() {
           value={query}
           set={set}
           focus
-          placeholder={admin ? 'Search firms and pages…' : 'Search leads, team and pages…'}
+          placeholder={admin ? 'Search firms and pages…' : 'Search leads, branches, team and pages…'}
         />
         {results.map((r, i) => (
           <button key={i} className="picker" onClick={r.run}>
@@ -514,7 +522,8 @@ export function useAlerts() {
       : leads
           .filter((l) => l.due && l.reminder >= 0 && dueAt(l) - l.reminder * 60000 <= now)
           .sort((a, b) => dueAt(b) - dueAt(a))
-  const sourceEvents = adminAlerts.events.length ? adminAlerts.events : events
+  const hasServerAlerts = adminAlerts.events.length > 0
+  const sourceEvents = hasServerAlerts ? adminAlerts.events : events
   const recent = sourceEvents.filter((e) => e.actor !== user.id).slice(0, 5)
   const key = 'relay-seen-' + user.id
   const last = typeof window !== 'undefined' ? Number(localStorage.getItem(key)) : 0
@@ -523,23 +532,19 @@ export function useAlerts() {
     due,
     recent,
     unread:
-      adminAlerts.unread ||
       due.some((l) => dueAt(l) - l.reminder * 60000 > last) ||
-      recent.some((e) => e.at > last),
+      (hasServerAlerts ? adminAlerts.unread : recent.some((e) => e.at > last)),
   }
 }
 
 export function Notifications() {
   const { due, recent } = useAlerts()
-  const { open, go, toast, admin, markAlertsRead, refreshWorkspace } = useApp()
+  const { open, go, toast, markAlertsRead, refreshWorkspace } = useApp()
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
-    if (!admin) return
-    fetchAdminNotifications()
-      .then(() => refreshWorkspace())
-      .catch(() => {})
-  }, [admin, refreshWorkspace])
+    void refreshWorkspace()
+  }, [refreshWorkspace])
 
   async function handleMarkAllRead() {
     setBusy(true)
@@ -604,7 +609,7 @@ export function Notifications() {
 }
 
 export function Settings() {
-  const { user, org, firm, admin, open, toast, updateUser, refreshWorkspace } = useApp()
+  const { user, org, firm, admin, branchName, open, toast, updateUser, refreshWorkspace } = useApp()
   const [name, setName] = useState(user.name)
   const [email, setEmail] = useState(user.email)
   const [error, err] = useState('')
@@ -694,7 +699,13 @@ export function Settings() {
       <div className="settings">
         <section className="card padding stack">
           <h2>Profile</h2>
-          <Person size={50} user={user} sub={user.role + ' · ' + (org?.name || 'Relay')} />
+          <Person
+            size={50}
+            user={user}
+            sub={[user.role, !admin ? branchName(user.branch) : '', org?.name || 'Relay']
+              .filter(Boolean)
+              .join(' · ')}
+          />
           <form className="formGrid" onSubmit={save}>
             <Field title="Full name">
               <input required maxLength={60} value={name} onChange={(e) => setName(e.target.value)} />

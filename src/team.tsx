@@ -1,8 +1,9 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { ChevronRight, Plus, SquarePen, UserRoundCheck, UserRoundX } from 'lucide-react'
-import { useApp } from './context'
+import { matchBranch, useApp } from './context'
 import { cost, rupees, stats, uid, type Data, type Firm, type Role, type User } from './model'
 import { ApiError, createCrmTeamMember, setCrmTeamMemberAccess, updateCrmTeamMember } from './api'
+import { BranchFilter } from './branches'
 import {
   Badge,
   Button,
@@ -58,18 +59,25 @@ export function Capacity({ org }: { org: Firm }) {
   )
 }
 export function Team() {
-  const { team, user, firm, org, leads, who, open } = useApp()
-  const [query, set] = useState(''),
-    [role, setRole] = useState(''),
-    [manager, setManager] = useState('')
+  const { team, user, firm, org, leads, who, branchName, filters, open } = useApp()
+  const [query, set] = useState('')
+  const [role, setRole] = useState('')
+  const [manager, setManager] = useState('')
+  const [branch, setBranch] = useState(filters.branch || '')
+
+  useEffect(() => {
+    setBranch(filters.branch || '')
+  }, [filters.branch])
+
   const members = team.filter(
     (u) =>
       u.id !== user.id &&
       (!role || role === u.role) &&
+      matchBranch(u.branch, branch) &&
       (!manager ||
         manager === u.manager ||
         (manager === 'direct' && u.role === 'Sales Executive' && !u.manager)) &&
-      (u.name + ' ' + u.email).toLowerCase().includes(query.toLowerCase()),
+      (u.name + ' ' + u.email + ' ' + branchName(u.branch)).toLowerCase().includes(query.toLowerCase()),
   )
   return (
     <>
@@ -95,6 +103,7 @@ export function Team() {
       <section className="card">
         <div className="toolbar">
           <SearchBox value={query} set={set} placeholder="Search team…" />
+          <BranchFilter value={branch} set={setBranch} />
           {firm && (
             <>
               <Select
@@ -139,26 +148,29 @@ export function Team() {
                 </tr>
               </thead>
               <tbody>
-                {members.map((m) => (
-                  <tr key={m.id} onClick={() => open({ type: 'details', id: m.id })}>
-                    <td>
-                      <button className="textBtn">
-                        <Person user={m} sub={m.email} />
-                      </button>
-                    </td>
-                    <td>{m.role}</td>
-                    <td>{who(m.manager)?.name || 'Firm'}</td>
-                    <td>
-                      {leads.filter((l) => l.owner === m.id || who(l.owner)?.manager === m.id).length}
-                    </td>
-                    <td>
-                      <Badge value={m.active ? 'Active' : 'Inactive'} />
-                    </td>
-                    <td>
-                      <ChevronRight size={16} />
-                    </td>
-                  </tr>
-                ))}
+                {members.map((m) => {
+                  const bLabel = branchName(m.branch)
+                  return (
+                    <tr key={m.id} onClick={() => open({ type: 'details', id: m.id })}>
+                      <td>
+                        <button className="textBtn">
+                          <Person user={m} sub={(bLabel ? bLabel + ' · ' : '') + m.email} />
+                        </button>
+                      </td>
+                      <td>{m.role}</td>
+                      <td>{who(m.manager)?.name || 'Firm'}</td>
+                      <td>
+                        {leads.filter((l) => l.owner === m.id || who(l.owner)?.manager === m.id).length}
+                      </td>
+                      <td>
+                        <Badge value={m.active ? 'Active' : 'Inactive'} />
+                      </td>
+                      <td>
+                        <ChevronRight size={16} />
+                      </td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
           </div>
@@ -168,7 +180,7 @@ export function Team() {
   )
 }
 export function MemberDetails({ member: m }: { member: User }) {
-  const { firm, org, team, leads, go, who, open, toast, refreshWorkspace, db } = useApp()
+  const { firm, org, team, leads, go, who, branchName, open, toast, refreshWorkspace, db } = useApp()
   const reps = team.filter((t) => t.manager === m.id)
   const own = leads.filter((l) => l.owner === m.id)
   const [total, won, pending, converted] = stats(
@@ -216,6 +228,12 @@ export function MemberDetails({ member: m }: { member: User }) {
             <small>Reports to</small>
             {who(m.manager)?.name || 'Firm'}
           </div>
+          {!!branchName(m.branch) && (
+            <div>
+              <small>Branch</small>
+              {branchName(m.branch)}
+            </div>
+          )}
         </div>
         <h3>{m.role === 'Manager' ? 'Team performance' : 'Performance'} · All time</h3>
         <div className="facts">
@@ -270,13 +288,15 @@ export function MemberDetails({ member: m }: { member: User }) {
   )
 }
 export function MemberForm({ member }: { member?: User }) {
-  const { db, team, org, user, open, toast, refreshWorkspace } = useApp()
+  const { db, team, branches, org, user, open, toast, refreshWorkspace } = useApp()
+  const activeBranches = branches.filter((b) => b.active)
   const [draft, set] = useState<User>(
     () =>
       member || {
         id: uid(),
         active: true,
         firm: user.firm,
+        branch: activeBranches[0]?.id || '',
         name: '',
         email: '',
         role: 'Sales Executive',
@@ -286,6 +306,7 @@ export function MemberForm({ member }: { member?: User }) {
   const [error, err] = useState('')
   const [saving, setSaving] = useState(false)
   const managers = team.filter((t) => t.role === 'Manager' && t.active)
+  const branchChoices = branches.filter((b) => b.active || b.id === draft.branch)
   const max = draft.role === 'Manager' ? org!.managers : org!.sales
   const available = max - usage(db, user.firm, draft.role, org)
   async function submit(e: FormEvent) {
@@ -299,19 +320,24 @@ export function MemberForm({ member }: { member?: User }) {
     err('')
     setSaving(true)
     try {
+      const selectedBranch = draft.branch || branchChoices[0]?.id || ''
       if (member) {
         await updateCrmTeamMember(member.id, {
+          firmId: user.firm,
           name: cleanName,
           email: cleanEmail,
           role: draft.role,
           managerId: draft.role === 'Sales Executive' ? draft.manager : '',
+          branchId: selectedBranch,
         })
       } else {
         await createCrmTeamMember({
+          firmId: user.firm,
           name: cleanName,
           email: cleanEmail,
           role: draft.role,
           managerId: draft.role === 'Sales Executive' ? draft.manager : '',
+          branchId: selectedBranch,
         })
       }
       await refreshWorkspace()
@@ -368,8 +394,27 @@ export function MemberForm({ member }: { member?: User }) {
               <Select
                 label="Reports to"
                 value={draft.manager}
-                set={(manager) => set({ ...draft, manager })}
+                set={(managerId) => {
+                  const mgr = managers.find((t) => t.id === managerId)
+                  set({
+                    ...draft,
+                    manager: managerId,
+                    branch: mgr?.branch || draft.branch || branchChoices[0]?.id || '',
+                  })
+                }}
                 options={[['', 'Direct to firm'], ...managers.map((t) => [t.id, t.name] as Option)]}
+              />
+            </Field>
+          )}
+          {!!branchChoices.length && (
+            <Field title="Branch" wide>
+              <Select
+                label="Branch"
+                value={draft.branch || branchChoices[0]?.id || ''}
+                set={(branch) => set({ ...draft, branch })}
+                options={branchChoices.map(
+                  (b) => [b.id, b.name + (b.city ? ' · ' + b.city : '')] as Option,
+                )}
               />
             </Field>
           )}

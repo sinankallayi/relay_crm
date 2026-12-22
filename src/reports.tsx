@@ -6,9 +6,10 @@ import {
   Download,
   UserRoundPlus,
 } from 'lucide-react'
-import { useApp } from './context'
+import { matchBranch, useApp } from './context'
 import { day, exportCsv, relativeDate, short, stats, type Entry } from './model'
 import { ApiError, fetchAdminActivity } from './api'
+import { BranchFilter } from './branches'
 import { Breakdown, Metrics, Period, Trend } from './charts'
 import { AddLead, OwnerFilter, Recent } from './leads'
 import { Button, Empty, Heading, Pager, PanelTop, Person, SearchBox, Select } from './ui'
@@ -56,8 +57,9 @@ export function Timeline({ rows, compact = false }: { rows: Entry[]; compact?: b
   )
 }
 export function Activity() {
-  const { events, who, admin, toast, dataRevision } = useApp()
+  const { events, leads, who, admin, toast, dataRevision } = useApp()
   const [owner, o] = useState('')
+  const [branch, setBranch] = useState('')
   const [query, q] = useState('')
   const [debouncedQuery, setDebouncedQuery] = useState('')
   const [index, i] = useState(0)
@@ -99,14 +101,18 @@ export function Activity() {
 
   const result = admin
     ? adminItems
-    : events.filter(
-        (e) =>
+    : events.filter((e) => {
+        const linkedLead = e.lead ? leads.find((l) => l.id === e.lead) : undefined
+        const evBranch = e.branch || linkedLead?.branch || who(e.actor)?.branch
+        return (
           (!owner || e.actor === owner) &&
+          matchBranch(evBranch, branch) &&
           (!kind || e.action === kind) &&
           (e.action + ' ' + e.note + ' ' + (e.actorName || who(e.actor)?.name || ''))
             .toLowerCase()
-            .includes(query.toLowerCase()),
-      )
+            .includes(query.toLowerCase())
+        )
+      })
   const totalCount = admin ? adminTotal : result.length
   const size = admin ? adminPageSize : 10
   const page = Math.min(index, Math.max(0, Math.ceil(totalCount / size) - 1))
@@ -134,13 +140,22 @@ export function Activity() {
             placeholder="Search activity…"
           />
           {!admin && (
-            <OwnerFilter
-              value={owner}
-              set={(v) => {
-                o(v)
-                i(0)
-              }}
-            />
+            <>
+              <BranchFilter
+                value={branch}
+                set={(v) => {
+                  setBranch(v)
+                  i(0)
+                }}
+              />
+              <OwnerFilter
+                value={owner}
+                set={(v) => {
+                  o(v)
+                  i(0)
+                }}
+              />
+            </>
           )}
           <Select
             label="Activity type"
@@ -159,10 +174,12 @@ export function Activity() {
   )
 }
 export function Dashboard() {
-  const { leads, user, manager } = useApp()
+  const { leads, user, manager, who } = useApp()
   const [days, set] = useState(30)
+  const [branch, setBranch] = useState('')
+  const scoped = leads.filter((l) => matchBranch(l.branch || who(l.owner)?.branch, branch))
   const startDate = day(1 - days)
-  const rows = leads.filter((l) => l.created >= startDate)
+  const rows = scoped.filter((l) => l.created >= startDate)
   return (
     <>
       <Heading
@@ -175,12 +192,13 @@ export function Dashboard() {
           ' sales overview.'
         }
       >
+        <BranchFilter value={branch} set={setBranch} />
         <Period days={days} set={set} />
         <AddLead />
       </Heading>
-      <Metrics leads={leads} days={days} />
+      <Metrics leads={scoped} days={days} />
       <div className="charts">
-        <Trend key={days} leads={rows} days={days} />
+        <Trend key={days + ':' + branch} leads={rows} days={days} />
         <Breakdown leads={rows} days={days} />
       </div>
       <Recent rows={rows} days={days} />
@@ -188,14 +206,26 @@ export function Dashboard() {
   )
 }
 export function Reports() {
-  const { leads, team, user, go, firm, who, open } = useApp()
-  const [days, set] = useState(30),
-    [owner, o] = useState('')
-  const selected = leads.filter((l) => !owner || l.owner === owner)
+  const { leads, team, branches, user, go, firm, who, branchName, filters, open } = useApp()
+  const [days, set] = useState(30)
+  const [owner, o] = useState('')
+  const [branch, setBranch] = useState(filters.branch || '')
+
+  useEffect(() => {
+    setBranch(filters.branch || '')
+  }, [filters.branch])
+
+  const selected = leads.filter(
+    (l) => (!owner || l.owner === owner) && matchBranch(l.branch || who(l.owner)?.branch, branch),
+  )
   const startDate = day(1 - days)
   const rows = selected.filter((l) => l.created >= startDate)
   const metrics = team
-    .filter((u) => !owner || u.id === owner)
+    .filter(
+      (u) =>
+        (!owner || u.id === owner) &&
+        (!branch || matchBranch(u.branch, branch) || rows.some((l) => l.owner === u.id)),
+    )
     .map((u) => {
       const own = rows.filter((l) => l.owner === u.id)
       return { u, values: stats(own) }
@@ -207,18 +237,26 @@ export function Reports() {
       [
         'Team member',
         'Role',
+        'Branch',
         'Reports to',
         'Leads',
         'Converted',
         'Pending follow-ups',
         'Conversion rate (%)',
       ],
-      ...metrics.map((m) => [m.u.name, m.u.role, who(m.u.manager)?.name || 'Firm', ...m.values]),
+      ...metrics.map((m) => [
+        m.u.name,
+        m.u.role,
+        branchName(m.u.branch),
+        who(m.u.manager)?.name || 'Firm',
+        ...m.values,
+      ]),
     ])
   }
   return (
     <>
       <Heading title="Reports" sub="Results for leads created in the selected period.">
+        <BranchFilter value={branch} set={setBranch} />
         <Period days={days} set={set} />
         <Button icon={Download} variant="primary" onClick={download}>
           Export CSV
@@ -265,6 +303,29 @@ export function Reports() {
               </tbody>
             </table>
           </div>
+        </section>
+      )}
+      {firm && !owner && !branch && !!branches.length && (
+        <section className="card padding">
+          <h2>Performance by branch</h2>
+          {branches.map((b) => {
+            const [total, won, , rate] = stats(
+              rows.filter((l) => (l.branch || who(l.owner)?.branch) === b.id),
+            )
+            return (
+              <button
+                key={b.id}
+                className="picker"
+                onClick={() => go('Leads', { branch: b.id, period: days })}
+              >
+                <Person
+                  name={b.name}
+                  sub={(b.city ? b.city + ' · ' : '') + won + ' of ' + total + ' leads converted'}
+                />
+                <strong>{rate}%</strong>
+              </button>
+            )
+          })}
         </section>
       )}
       {firm && !owner && !!managers.length && (

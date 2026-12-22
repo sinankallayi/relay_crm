@@ -1,7 +1,8 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   CalendarClock,
   CheckCircle2,
+  Info,
   MessageCircle,
   NotebookPen,
   Phone,
@@ -24,9 +25,110 @@ import {
   type Lead,
 } from './model'
 import { ApiError, createCrmLead, logCrmLeadActivity, updateCrmLead } from './api'
-import { Badge, Button, ErrorText, Field, FormActions, Modal, Person, Select } from './ui'
+import { Badge, Button, ErrorText, Field, FormActions, Modal, Person, Select, type Option } from './ui'
 import { LeadPicker } from './leads'
 import { Timeline } from './reports'
+
+const stageDescriptions: [string, string][] = [
+  [
+    'New',
+    'A new customer inquiry comes in (via Website, Referral, Social media, Google Ads, or Other).',
+  ],
+  ['Contacted', 'Your Manager or Sales Executive calls, WhatsApps, or emails them.'],
+  ['Qualified', 'Confirmed they are genuinely interested in buying.'],
+  ['Proposal', 'Shared pricing, quotation, or offer with them.'],
+  [
+    'Converted',
+    'Confirmed Customer / Sale Won (counted in Converted leads and Conversion rate % on your Dashboard & Reports).',
+  ],
+  ['Lost', 'Customer decided not to purchase.'],
+]
+
+function StatusField({ value, set }: { value: string; set: (stage: string) => void }) {
+  const [open, setOpen] = useState(false)
+  const [pinned, setPinned] = useState(false)
+  const wrapRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    function onPointerDown(e: PointerEvent) {
+      if (!wrapRef.current?.contains(e.target as Node)) {
+        setOpen(false)
+        setPinned(false)
+      }
+    }
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        setOpen(false)
+        setPinned(false)
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown, true)
+    }
+  }, [open])
+
+  return (
+    <div className="field statusField" ref={wrapRef}>
+      <div className="fieldLabelRow">
+        <span id="lead-status-label">Status</span>
+        <div
+          className="statusInfoWrap"
+          onPointerEnter={(e) => {
+            if (e.pointerType === 'mouse') setOpen(true)
+          }}
+          onPointerLeave={(e) => {
+            if (e.pointerType === 'mouse' && !pinned) setOpen(false)
+          }}
+        >
+          <button
+            type="button"
+            className="statusInfoBtn"
+            aria-label="Lead status guide"
+            aria-expanded={open}
+            aria-controls="lead-status-guide"
+            onClick={() => {
+              if (open && pinned) {
+                setOpen(false)
+                setPinned(false)
+              } else {
+                setOpen(true)
+                setPinned(true)
+              }
+            }}
+          >
+            <Info size={14} />
+          </button>
+          {open && (
+            <div
+              id="lead-status-guide"
+              role="region"
+              aria-label="Lead status descriptions"
+              className="statusGuidePop"
+            >
+              <ul className="statusGuideList">
+                {stageDescriptions.map(([stageName, desc]) => (
+                  <li key={stageName} className={'statusGuideItem ' + stageName.toLowerCase()}>
+                    <i aria-hidden="true" />
+                    <span>
+                      <strong>{stageName}</strong> — {desc}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      </div>
+      <Select label="Lead status" value={value} set={set} options={stages} />
+    </div>
+  )
+}
 
 type Patch = (p: Partial<Lead>) => void
 function ScheduleFields({ draft, change }: { draft: Lead; change: Patch }) {
@@ -77,12 +179,14 @@ function ScheduleFields({ draft, change }: { draft: Lead; change: Patch }) {
 }
 
 export function LeadForm({ lead }: { lead?: Lead }) {
-  const { user, team, commit, manager, firm, db, refreshWorkspace } = useApp()
+  const { user, team, branches, commit, manager, firm, db, refreshWorkspace } = useApp()
+  const activeBranches = branches.filter((b) => b.active)
   const [draft, set] = useState<Lead>(
     () =>
       lead || {
         id: uid(),
         firm: user.firm,
+        branch: user.branch || activeBranches[0]?.id || '',
         owner: user.id,
         name: '',
         company: '',
@@ -103,6 +207,9 @@ export function LeadForm({ lead }: { lead?: Lead }) {
   const [saving, setSaving] = useState(false)
   const change: Patch = (p) => set((d) => ({ ...d, ...p }))
   const owners = team.filter((t) => t.active || t.id === draft.owner)
+  const branchChoices = branches.filter((b) => b.active || b.id === draft.branch)
+  const showAssignPicker = !!lead && (firm || manager) && owners.length > 1
+  const showBranchPicker = branchChoices.length > 0 && (firm || (manager && branchChoices.length > 1))
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -136,7 +243,11 @@ export function LeadForm({ lead }: { lead?: Lead }) {
     err('')
     setSaving(true)
     try {
+      const resolvedBranch =
+        clean.branch || team.find((t) => t.id === clean.owner)?.branch || branchChoices[0]?.id || ''
       const payload = {
+        firmId: user.firm,
+        branchId: resolvedBranch,
         name: clean.name,
         company: clean.company,
         phone: clean.phone,
@@ -151,7 +262,11 @@ export function LeadForm({ lead }: { lead?: Lead }) {
         reminder: clean.reminder,
       }
       const saved = lead ? await updateCrmLead(lead.id, payload) : await createCrmLead(payload)
-      const normalized = { ...saved, firm: saved.firm || user.firm }
+      const normalized = {
+        ...saved,
+        firm: saved.firm || user.firm,
+        branch: saved.branch || resolvedBranch,
+      }
       commit(
         (next) => {
           replaceById(next.leads, normalized)
@@ -223,24 +338,35 @@ export function LeadForm({ lead }: { lead?: Lead }) {
               options={sources}
             />
           </Field>
-          <Field title="Status">
-            <Select
-              label="Lead status"
-              value={draft.stage}
-              set={(stage) => change({ stage })}
-              options={stages}
-            />
-          </Field>
-          {(firm || manager) && (
-            <Field title="Assigned to" wide>
+          <StatusField value={draft.stage} set={(stage) => change({ stage })} />
+          {showAssignPicker && (
+            <Field title="Assigned to" wide={!showBranchPicker}>
               <Select
                 label="Assigned to"
                 value={draft.owner}
-                set={(owner) => change({ owner })}
+                set={(ownerId) => {
+                  const picked = owners.find((t) => t.id === ownerId)
+                  change({
+                    owner: ownerId,
+                    branch: picked?.branch || draft.branch || branchChoices[0]?.id || '',
+                  })
+                }}
                 options={owners.map((t) => [
                   t.id,
                   t.name + (t.id === user.id ? ' (you)' : ' · ' + t.role),
                 ])}
+              />
+            </Field>
+          )}
+          {showBranchPicker && (
+            <Field title="Branch" wide={!showAssignPicker}>
+              <Select
+                label="Branch"
+                value={draft.branch || branchChoices[0]?.id || ''}
+                set={(branch) => change({ branch })}
+                options={branchChoices.map(
+                  (b) => [b.id, b.name + (b.city ? ' · ' + b.city : '')] as Option,
+                )}
               />
             </Field>
           )}
@@ -281,7 +407,7 @@ export function LeadForm({ lead }: { lead?: Lead }) {
 }
 
 export function LeadDetails({ lead: l }: { lead: Lead }) {
-  const { open, who, events, user, commit, toast, refreshWorkspace } = useApp()
+  const { open, who, branchName, events, user, commit, toast, refreshWorkspace } = useApp()
   const id = l.id
 
   function update(stage: string) {
@@ -367,6 +493,12 @@ export function LeadDetails({ lead: l }: { lead: Lead }) {
             <small>Assigned to</small>
             <Person user={who(l.owner)} size={24} />
           </div>
+          {!!branchName(l.branch || who(l.owner)?.branch) && (
+            <div>
+              <small>Branch</small>
+              {branchName(l.branch || who(l.owner)?.branch)}
+            </div>
+          )}
           <div>
             <small>Status</small>
             <Select label="Change status" value={l.stage} set={update} options={stages} />

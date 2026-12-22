@@ -76,6 +76,99 @@ dialog::backdrop,
   font-weight: 570;
   color: var(--text);
 }
+.statusField {
+  position: relative;
+}
+.fieldLabelRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.statusInfoWrap {
+  display: inline-flex;
+  align-items: center;
+}
+.statusInfoBtn {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  color: var(--muted);
+}
+.statusInfoBtn:hover,
+.statusInfoBtn[aria-expanded='true'] {
+  color: var(--action);
+  background: var(--dusk);
+}
+.statusGuidePop {
+  position: absolute;
+  top: 26px;
+  right: 0;
+  width: min(390px, calc(100vw - 68px));
+  padding: 14px 15px;
+  border-radius: 14px;
+  background: var(--popover);
+  border: 1px solid var(--edge);
+  box-shadow: var(--menu-shadow);
+  z-index: 30;
+  font-weight: 450;
+  animation: appear 0.15s ease;
+}
+.statusGuidePop::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -8px;
+  height: 8px;
+}
+.statusGuideList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.statusGuideItem {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  font-size: 12.25px;
+  line-height: 1.48;
+  color: var(--text);
+}
+.statusGuideItem strong {
+  color: var(--ink);
+  font-weight: 650;
+}
+.statusGuideItem > i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-top: 6px;
+  flex: none;
+  background: currentColor;
+}
+.statusGuideItem.new > i {
+  color: var(--new-fg);
+}
+.statusGuideItem.contacted > i {
+  color: var(--contact-fg);
+}
+.statusGuideItem.qualified > i {
+  color: var(--qualified-fg);
+}
+.statusGuideItem.proposal > i {
+  color: var(--proposal-fg);
+}
+.statusGuideItem.converted > i {
+  color: var(--won-fg);
+}
+.statusGuideItem.lost > i {
+  color: var(--lost-fg);
+}
 .field input,
 .field select,
 .field textarea {
@@ -728,7 +821,14 @@ button.event:hover {
   }
   .heading .actions {
     width: 100%;
+    flex-wrap: wrap;
     justify-content: space-between;
+  }
+  .heading .actions > .select {
+    flex: 1 1 138px;
+  }
+  .heading .actions > .select select {
+    width: 100%;
   }
   .heading .actions .btn:only-child {
     margin-left: auto;
@@ -1105,6 +1205,11 @@ button.event:hover {
   }
   .formGrid .field {
     grid-column: 1/-1;
+  }
+  .statusGuidePop {
+    left: 0;
+    right: 0;
+    width: 100%;
   }
   .field input:not([type='checkbox'], [type='radio']),
   .field textarea {

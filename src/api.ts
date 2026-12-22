@@ -3,6 +3,7 @@ import {
   day,
   sources,
   stages,
+  type Branch,
   type Entry,
   type Firm,
   type Lead,
@@ -87,9 +88,13 @@ export function normalizeUser(raw: unknown): User {
   const r = isRecord(raw) ? raw : {}
   const avatar = r.avatarUrl ?? r.avatar_url
   const reminders = r.remindersEnabled ?? r.reminders_enabled ?? r.reminders
+  const firmId = String(r.firmId ?? r.firm_id ?? r.firm ?? '')
+  const id = String(r.id ?? '')
+  const serverBranch = String(r.branchId ?? r.branch_id ?? r.branch ?? '')
   return {
-    id: String(r.id ?? ''),
-    firm: String(r.firmId ?? r.firm_id ?? r.firm ?? ''),
+    id,
+    firm: firmId,
+    branch: serverBranch || undefined,
     name: String(r.name ?? ''),
     email: String(r.email ?? ''),
     role: (r.role as Role) || 'Sales Executive',
@@ -98,6 +103,21 @@ export function normalizeUser(raw: unknown): User {
     photo: typeof r.photo === 'number' ? r.photo : undefined,
     avatarUrl: typeof avatar === 'string' && avatar ? avatar : undefined,
     reminders: reminders !== false,
+  }
+}
+
+export function normalizeBranch(raw: unknown): Branch {
+  const r = isRecord(raw) ? raw : {}
+  const createdRaw = String(r.created ?? r.createdAt ?? r.created_at ?? day())
+  return {
+    id: String(r.id ?? ''),
+    firm: String(r.firmId ?? r.firm_id ?? r.firm ?? ''),
+    name: String(r.name ?? ''),
+    city: String(r.city ?? r.location ?? ''),
+    phone: String(r.phone ?? ''),
+    address: String(r.address ?? ''),
+    active: r.active !== false,
+    created: createdRaw.slice(0, 10),
   }
 }
 
@@ -156,9 +176,13 @@ export function normalizeLead(raw: unknown): Lead {
   const dueRaw = r.due ?? r.dueDate ?? r.due_date ?? ''
   const timeRaw = r.time ?? r.dueTime ?? r.due_time ?? '10:00'
   const reminderRaw = r.reminder ?? r.reminderMinutes ?? r.reminder_minutes
+  const id = String(r.id ?? '')
+  const firmId = String(r.firmId ?? r.firm_id ?? r.firm ?? '')
+  const serverBranch = String(r.branchId ?? r.branch_id ?? r.branch ?? '')
   return {
-    id: String(r.id ?? ''),
-    firm: String(r.firmId ?? r.firm_id ?? r.firm ?? ''),
+    id,
+    firm: firmId,
+    branch: serverBranch || undefined,
     name: String(r.name ?? ''),
     company: String(r.company ?? ''),
     phone: String(r.phone ?? ''),
@@ -184,9 +208,11 @@ export function normalizeEvent(raw: unknown): Entry {
       ? r.at
       : new Date(String(r.createdAt ?? r.created_at ?? Date.now())).getTime()
   const leadRaw = r.leadId ?? r.lead_id ?? r.lead
+  const branchRaw = r.branchId ?? r.branch_id ?? r.branch
   return {
     id: String(r.id ?? ''),
     firm: String(r.firmId ?? r.firm_id ?? r.firm ?? ''),
+    branch: branchRaw ? String(branchRaw) : undefined,
     actor: actorObj ? String(actorObj.id ?? '') : String(r.actorId ?? r.actor_id ?? r.actor ?? ''),
     actorName: typeof actorNameRaw === 'string' && actorNameRaw ? actorNameRaw : undefined,
     lead: leadRaw ? String(leadRaw) : undefined,
@@ -740,16 +766,19 @@ export async function fetchCrmTeam(): Promise<{ members: User[]; firm?: Firm }> 
 }
 
 export async function createCrmTeamMember(input: {
+  firmId: string
   name: string
   email: string
   role: Role
   managerId?: string
+  branchId?: string
 }): Promise<User> {
   const body = {
     name: input.name,
     email: input.email,
     role: input.role,
     managerId: input.managerId || null,
+    branchId: input.branchId || null,
   }
   const raw = await apiRequest('/crm/team', { method: 'POST', body })
   const r = isRecord(raw) ? raw : {}
@@ -758,13 +787,21 @@ export async function createCrmTeamMember(input: {
 
 export async function updateCrmTeamMember(
   memberId: string,
-  input: { name: string; email: string; role?: Role; managerId?: string },
+  input: {
+    firmId: string
+    name: string
+    email: string
+    role?: Role
+    managerId?: string
+    branchId?: string
+  },
 ): Promise<User> {
   const body = {
     name: input.name,
     email: input.email,
     ...(input.role ? { role: input.role } : {}),
     managerId: input.managerId || null,
+    branchId: input.branchId || null,
   }
   const raw = await apiRequest('/crm/team/' + encodeURIComponent(memberId), {
     method: 'PATCH',
@@ -799,6 +836,8 @@ export async function fetchCrmLeads(): Promise<Lead[]> {
 }
 
 export interface UpsertLeadInput {
+  firmId?: string
+  branchId?: string
   name: string
   company: string
   phone: string
@@ -818,6 +857,7 @@ export async function createCrmLead(input: UpsertLeadInput): Promise<Lead> {
     method: 'POST',
     body: {
       ...input,
+      branchId: input.branchId || null,
       due: input.due || null,
     },
   })
@@ -828,6 +868,7 @@ export async function createCrmLead(input: UpsertLeadInput): Promise<Lead> {
 export async function updateCrmLead(leadId: string, input: Partial<UpsertLeadInput>): Promise<Lead> {
   const body: Record<string, unknown> = { ...input }
   if ('due' in input) body.due = input.due || null
+  if ('branchId' in input) body.branchId = input.branchId || null
   const raw = await apiRequest('/crm/leads/' + encodeURIComponent(leadId), {
     method: 'PATCH',
     body,
@@ -883,4 +924,72 @@ export async function fetchCrmNotifications(): Promise<{ unread: boolean; events
 
 export async function markCrmNotificationsRead(): Promise<void> {
   await apiRequest('/crm/notifications/read', { method: 'POST' })
+}
+
+// 6. Tenant CRM Branches (Firm-wide & Branch-wise Operations)
+export interface UpsertBranchInput {
+  firmId: string
+  name: string
+  city: string
+  phone: string
+  address: string
+}
+
+export async function fetchCrmBranches(firmId: string): Promise<Branch[]> {
+  const raw = await apiRequest('/crm/branches')
+  const list = Array.isArray(raw)
+    ? raw
+    : isRecord(raw) && Array.isArray(raw.items)
+      ? raw.items
+      : isRecord(raw) && Array.isArray(raw.branches)
+        ? raw.branches
+        : []
+  return list.map((b) => {
+    const normalized = normalizeBranch(b)
+    return { ...normalized, firm: normalized.firm || firmId }
+  })
+}
+
+export async function createCrmBranch(input: UpsertBranchInput): Promise<Branch> {
+  const raw = await apiRequest('/crm/branches', {
+    method: 'POST',
+    body: {
+      name: input.name,
+      city: input.city,
+      phone: input.phone,
+      address: input.address,
+    },
+  })
+  const r = isRecord(raw) ? raw : {}
+  const created = normalizeBranch(isRecord(r.branch) ? r.branch : r)
+  return { ...created, firm: created.firm || input.firmId }
+}
+
+export async function updateCrmBranch(branchId: string, input: UpsertBranchInput): Promise<Branch> {
+  const raw = await apiRequest('/crm/branches/' + encodeURIComponent(branchId), {
+    method: 'PATCH',
+    body: {
+      name: input.name,
+      city: input.city,
+      phone: input.phone,
+      address: input.address,
+    },
+  })
+  const r = isRecord(raw) ? raw : {}
+  const updated = normalizeBranch(isRecord(r.branch) ? r.branch : r)
+  return { ...updated, firm: updated.firm || input.firmId }
+}
+
+export async function setCrmBranchAccess(
+  firmId: string,
+  branchId: string,
+  active: boolean,
+): Promise<Branch> {
+  const raw = await apiRequest('/crm/branches/' + encodeURIComponent(branchId) + '/access', {
+    method: 'PATCH',
+    body: { active },
+  })
+  const r = isRecord(raw) ? raw : {}
+  const updated = normalizeBranch(isRecord(r.branch) ? r.branch : r)
+  return { ...updated, firm: updated.firm || firmId }
 }

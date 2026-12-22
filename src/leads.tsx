@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   ArrowDownUp,
   CalendarClock,
@@ -15,7 +15,8 @@ import {
   SquarePen,
   UsersRound,
 } from 'lucide-react'
-import { useApp } from './context'
+import { matchBranch, useApp } from './context'
+import { BranchFilter } from './branches'
 import {
   channels,
   closed,
@@ -95,7 +96,7 @@ export function LeadTable({
   recent?: boolean
   sort?: () => void
 }) {
-  const { who, open, user } = useApp()
+  const { who, branchName, open, user } = useApp()
   const rep = user.role === 'Sales Executive'
   if (!rows.length)
     return (
@@ -120,33 +121,37 @@ export function LeadTable({
           </tr>
         </thead>
         <tbody>
-          {rows.map((l) => (
-            <tr key={l.id} onClick={() => open({ type: 'lead', id: l.id })}>
-              <td>
-                <button className="textBtn">
-                  <Person name={l.name} sub={l.company || l.phone} size={35} />
-                </button>
-              </td>
-              <td>{l.source}</td>
-              <td>
-                <Badge value={l.stage} />
-              </td>
-              <td>{rep ? l.phone : <Person user={who(l.owner)} size={25} />}</td>
-              <td>
-                {l.due ? (
-                  <span className={'followDate ' + (l.due < day() ? 'red' : '')}>
-                    <CalendarDays size={14} />
-                    {relativeDate(l.due)}, {timeText(l.time)}
-                  </span>
-                ) : (
-                  '—'
-                )}
-              </td>
-              <td>
-                <LeadActions lead={l} />
-              </td>
-            </tr>
-          ))}
+          {rows.map((l) => {
+            const bLabel = branchName(l.branch || who(l.owner)?.branch)
+            const subText = [bLabel, l.company || l.phone].filter(Boolean).join(' · ')
+            return (
+              <tr key={l.id} onClick={() => open({ type: 'lead', id: l.id })}>
+                <td>
+                  <button className="textBtn">
+                    <Person name={l.name} sub={subText} size={35} />
+                  </button>
+                </td>
+                <td>{l.source}</td>
+                <td>
+                  <Badge value={l.stage} />
+                </td>
+                <td>{rep ? l.phone : <Person user={who(l.owner)} size={25} />}</td>
+                <td>
+                  {l.due ? (
+                    <span className={'followDate ' + (l.due < day() ? 'red' : '')}>
+                      <CalendarDays size={14} />
+                      {relativeDate(l.due)}, {timeText(l.time)}
+                    </span>
+                  ) : (
+                    '—'
+                  )}
+                </td>
+                <td>
+                  <LeadActions lead={l} />
+                </td>
+              </tr>
+            )
+          })}
         </tbody>
       </table>
     </div>
@@ -158,11 +163,19 @@ const match = (l: Lead, query: string) =>
   ) ||
   (!!query.trim() && l.phone.replaceAll(' ', '').includes(query.replaceAll(' ', '')))
 function useLeadFilters() {
-  const { filters, leads } = useApp()
+  const { filters, leads, who } = useApp()
   const [query, q] = useState(filters.query || '')
   const [owner, o] = useState(filters.owner || '')
+  const [branch, b] = useState(filters.branch || '')
   const [days, d] = useState(filters.period || 0)
   const [index, setIndex] = useState(0)
+
+  useEffect(() => {
+    b(filters.branch || '')
+    if (filters.owner !== undefined) o(filters.owner)
+    if (filters.period !== undefined) d(filters.period)
+  }, [filters.branch, filters.owner, filters.period])
+
   function filter<T>(fn: (v: T) => void) {
     return (v: T) => {
       setIndex(0)
@@ -170,13 +183,19 @@ function useLeadFilters() {
     }
   }
   const rows = leads.filter(
-    (l) => (!owner || l.owner === owner) && (!days || l.created >= day(1 - days)) && match(l, query),
+    (l) =>
+      (!owner || l.owner === owner) &&
+      matchBranch(l.branch || who(l.owner)?.branch, branch) &&
+      (!days || l.created >= day(1 - days)) &&
+      match(l, query),
   )
   return {
     query,
     setQ: filter(q),
     owner,
     setOwner: filter(o),
+    branch,
+    setBranch: filter(b),
     days,
     setDays: filter(d),
     rows,
@@ -201,8 +220,21 @@ function DateFilter({ days, setDays }: { days: number; setDays: (v: number) => v
   )
 }
 export function Leads() {
-  const { filters, who, leads } = useApp()
-  const { query, setQ, owner, setOwner, days, setDays, rows, index, setIndex, filter } = useLeadFilters()
+  const { filters, who, branchName, leads } = useApp()
+  const {
+    query,
+    setQ,
+    owner,
+    setOwner,
+    branch,
+    setBranch,
+    days,
+    setDays,
+    rows,
+    index,
+    setIndex,
+    filter,
+  } = useLeadFilters()
   const [stage, setStage] = useState(filters.stage || ''),
     [source, setSource] = useState(filters.source || '')
   const [reverse, setReverse] = useState(false)
@@ -216,6 +248,7 @@ export function Leads() {
         'Company',
         'Email',
         'Phone',
+        'Branch',
         'Source',
         'Status',
         'Owner',
@@ -229,6 +262,7 @@ export function Leads() {
         l.company,
         l.email,
         l.phone,
+        branchName(l.branch || who(l.owner)?.branch),
         l.source,
         l.stage,
         who(l.owner)?.name || '',
@@ -262,9 +296,10 @@ export function Leads() {
             set={filter(setSource)}
             options={[['', 'All sources'], ...sources]}
           />
+          <BranchFilter value={branch} set={setBranch} />
           <OwnerFilter value={owner} set={setOwner} />
           <DateFilter days={days} setDays={setDays} />
-          {(stage || source || owner || query || days > 0) && (
+          {(stage || source || owner || branch || query || days > 0) && (
             <button
               className="link"
               onClick={() => {
@@ -272,6 +307,7 @@ export function Leads() {
                 setSource('')
                 setQ('')
                 setOwner('')
+                setBranch('')
                 setDays(0)
               }}
             >
@@ -292,8 +328,21 @@ export function Leads() {
   )
 }
 export function FollowUps() {
-  const { filters, open, who, now, leads } = useApp()
-  const { query, setQ, owner, setOwner, days, setDays, rows, index, setIndex, filter } = useLeadFilters()
+  const { filters, open, who, branchName, now, leads } = useApp()
+  const {
+    query,
+    setQ,
+    owner,
+    setOwner,
+    branch,
+    setBranch,
+    days,
+    setDays,
+    rows,
+    index,
+    setIndex,
+    filter,
+  } = useLeadFilters()
   const [tab, setTab] = useState(filters.due || 'Today'),
     [method, setMethod] = useState('')
   const pending = rows
@@ -330,6 +379,7 @@ export function FollowUps() {
         </div>
         <div className="toolbar">
           <SearchBox value={query} set={setQ} placeholder="Search follow-ups…" />
+          <BranchFilter value={branch} set={setBranch} />
           <OwnerFilter value={owner} set={setOwner} />
           <Select
             label="Method"
@@ -375,7 +425,11 @@ export function FollowUps() {
               </button>
               <div className={dueAt(l) < now ? 'red' : ''}>
                 {relativeDate(l.due)}, {timeText(l.time)}
-                <small>{who(l.owner)?.name}</small>
+                <small>
+                  {[who(l.owner)?.name, branchName(l.branch || who(l.owner)?.branch)]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </small>
               </div>
               <div className="actions">
                 <IconButton

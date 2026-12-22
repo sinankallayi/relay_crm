@@ -151,17 +151,40 @@ try {
   await click('Close dialog', dialog)
   await signOutCurrent(p)
 
-  // Firm Admin logs in with sinukallayi149@gmail.com -> adds Manager & Sales Executives -> creates Lead + Follow-up
+  // Firm Admin logs in with sinukallayi149@gmail.com -> creates Branches -> adds Manager & Sales Executive under Branch -> creates Lead + Follow-up
   await loginWithOtp(p, 'sinukallayi149@gmail.com')
-  await inspect('firm-Dashboard')
+  await visit('Branches')
+  await click('Add branch')
+  await field('Branch name *').fill('Calicut Branch')
+  await field('City / Location *').fill('Kozhikode')
+  await field('Branch phone').fill('+91 98765 00001')
+  await click('Create branch', dialog)
+  await dialog.getByRole('heading', { name: 'Calicut Branch' }).waitFor()
+  await click('Close dialog', dialog)
+
+  await click('Add branch')
+  await field('Branch name *').fill('Kochi Branch')
+  await field('City / Location *').fill('Ernakulam')
+  await click('Create branch', dialog)
+  await dialog.getByRole('heading', { name: 'Kochi Branch' }).waitFor()
+  await click('Close dialog', dialog)
+  await inspect('firm-Branches')
+
   await visit('Team')
   await p.getByText('0 / 3').first().waitFor()
   await click('Add member')
   await dialog.getByLabel('Role', { exact: true }).selectOption('Manager')
   await field('Full name *').fill('Nadia Manager')
   await field('Work email *').fill('nadia@yara.in')
+  await dialog
+    .getByLabel('Branch', { exact: true })
+    .selectOption({ label: 'Calicut Branch · Kozhikode' })
   await click('Add member', dialog)
   await p.locator('.teamTable').getByText('Nadia Manager').waitFor()
+  await p
+    .locator('.teamTable')
+    .getByText(/Calicut Branch/)
+    .waitFor()
   await p.getByText('1 / 3').first().waitFor()
 
   await click('Add member')
@@ -174,14 +197,34 @@ try {
 
   await visit('Leads')
   await click('Add lead')
+  assert.equal(await dialog.getByLabel('Assigned to', { exact: true }).count(), 0)
   await field('Full name *').fill('Alia Customer')
   await field('Phone number *').fill('9876543210')
   await dialog
-    .getByLabel('Assigned to', { exact: true })
-    .selectOption({ label: 'Nadia Manager · Manager' })
+    .getByLabel('Branch', { exact: true })
+    .selectOption({ label: 'Calicut Branch · Kozhikode' })
   await field('Schedule a follow-up').check()
   await click('Add lead', dialog)
   await p.getByText('Alia Customer').first().waitFor()
+
+  // Firm Admin reassigns lead to Nadia Manager via Edit lead
+  await p.getByText('Alia Customer').first().click()
+  await click('Edit lead', dialog)
+  await dialog
+    .getByLabel('Assigned to', { exact: true })
+    .selectOption({ label: 'Nadia Manager · Manager' })
+  await click('Save changes', dialog)
+  await click('Close dialog', dialog)
+
+  // Verify branch-wise filter on Leads, Dashboard & Reports
+  await p.getByLabel('Branch', { exact: true }).selectOption({ label: 'Kochi Branch' })
+  await p.getByText('No matching leads').waitFor()
+  await p.getByLabel('Branch', { exact: true }).selectOption({ label: 'Calicut Branch' })
+  await p.getByText('Alia Customer').first().waitFor()
+  await visit('Dashboard')
+  await inspect('firm-Dashboard')
+  await visit('Reports')
+  await p.getByText('Performance by branch').waitFor()
   await signOutCurrent(p)
 
   // Manager logs in -> sees team (read-only) -> reassigns lead to direct report Zaid Executive

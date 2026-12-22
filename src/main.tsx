@@ -25,6 +25,7 @@ import {
   Download,
   LayoutGrid,
   LogOut,
+  MapPin,
   Menu as MenuIcon,
   PanelLeft,
   Search,
@@ -51,6 +52,7 @@ import {
   fetchAdminNotifications,
   fetchAdminOverview,
   fetchCrmActivity,
+  fetchCrmBranches,
   fetchCrmLeads,
   fetchCrmNotifications,
   fetchCrmTeam,
@@ -63,6 +65,7 @@ import {
 } from './api'
 import { Button, Empty, FormActions, IconButton, Logo, Menu, Modal, Person, Skeleton } from './ui'
 import { Contact, LeadDetails, LeadForm, Schedule } from './leadDialogs'
+import { Branches as _BranchesView, BranchDetails, BranchForm } from './branches'
 import { MemberDetails, MemberForm } from './team'
 import { FirmDetails, FirmForm } from './admin'
 import { GlobalSearch, Install, Notifications, SignIn, useAlerts } from './account'
@@ -72,6 +75,7 @@ const icons: Record<Page, LucideIcon> = {
   Dashboard: LayoutGrid,
   Leads: ContactRound,
   'Follow-ups': CalendarClock,
+  Branches: MapPin,
   Team: UsersRound,
   Activity: Pulse,
   Reports: ChartNoAxesCombined,
@@ -283,11 +287,12 @@ function ConfirmDialog({
 }
 
 function Overlay({ view: v }: { view: View }) {
-  const { db, admin, firm, team, leads, logout, user } = useApp()
+  const { db, admin, firm, team, branches, leads, logout, user } = useApp()
   const [loggingOut, setLoggingOut] = useState(false)
   const id = 'id' in v ? v.id : ''
   const lead = leads.find((l) => l.id === id)
   const member = team.find((u) => u.id === id && u.id !== user.id)
+  const branch = branches.find((b) => b.id === id)
   const org = admin ? db.firms.find((f) => f.id === id) : undefined
   switch (v.type) {
     case 'notifications':
@@ -341,6 +346,15 @@ function Overlay({ view: v }: { view: View }) {
       break
     case 'memberNew':
       if (firm) return <MemberForm />
+      break
+    case 'branch':
+      if (!admin && branch) return <BranchDetails branch={branch} />
+      break
+    case 'editBranch':
+      if (firm && branch) return <BranchForm branch={branch} />
+      break
+    case 'branchNew':
+      if (firm) return <BranchForm />
       break
     case 'firm':
       if (admin && id) return <FirmDetails firmId={id} initial={org} />
@@ -421,7 +435,8 @@ function App({ children }: { children: ReactNode }) {
         bumpData((v) => v + 1)
       } else {
         const canReadTeam = activeUser.role === 'Firm' || activeUser.role === 'Manager'
-        const [teamRes, leadsRes, activityRes, notifRes] = await Promise.allSettled([
+        const [branchesRes, teamRes, leadsRes, activityRes, notifRes] = await Promise.allSettled([
+          fetchCrmBranches(activeUser.firm),
           canReadTeam ? fetchCrmTeam() : Promise.resolve(null),
           fetchCrmLeads(),
           fetchCrmActivity(),
@@ -432,6 +447,7 @@ function App({ children }: { children: ReactNode }) {
           const nextUsers = [...prev.users]
           replaceById(nextUsers, activeUser)
           const nextFirms = [...prev.firms]
+          const nextBranches = branchesRes.status === 'fulfilled' ? branchesRes.value : prev.branches
 
           if (teamRes.status === 'fulfilled' && teamRes.value) {
             for (const member of teamRes.value.members) {
@@ -457,9 +473,15 @@ function App({ children }: { children: ReactNode }) {
             }
           }
 
+          const userBranchById = new Map(nextUsers.filter((u) => u.branch).map((u) => [u.id, u.branch!]))
+
           const nextLeads =
             leadsRes.status === 'fulfilled'
-              ? leadsRes.value.map((l) => ({ ...l, firm: l.firm || activeUser.firm }))
+              ? leadsRes.value.map((l) => ({
+                  ...l,
+                  firm: l.firm || activeUser.firm,
+                  branch: l.branch || userBranchById.get(l.owner) || '',
+                }))
               : prev.leads
 
           const nextEvents =
@@ -469,6 +491,7 @@ function App({ children }: { children: ReactNode }) {
 
           return {
             firms: nextFirms,
+            branches: nextBranches,
             users: nextUsers,
             leads: nextLeads,
             events: nextEvents,
@@ -595,9 +618,11 @@ function App({ children }: { children: ReactNode }) {
   }, [establishSession])
 
   useEffect(() => {
-    if (sessionUser?.role !== 'Super Admin') return
+    if (!sessionUser) return
     const poll = window.setInterval(() => {
-      fetchAdminNotifications()
+      const loadAlerts =
+        sessionUser.role === 'Super Admin' ? fetchAdminNotifications : fetchCrmNotifications
+      loadAlerts()
         .then(setAdminAlerts)
         .catch(() => {})
     }, 30000)
@@ -654,6 +679,7 @@ function App({ children }: { children: ReactNode }) {
       setDb((prev) => {
         const clone: Data = {
           firms: [...prev.firms],
+          branches: [...prev.branches],
           users: [...prev.users],
           leads: [...prev.leads],
           events: [...prev.events],
@@ -674,6 +700,8 @@ function App({ children }: { children: ReactNode }) {
 
   const who = (id: string): User | undefined =>
     db.users.find((u) => u.id === id && (user.role === 'Super Admin' || u.firm === user.firm))
+  const branchName = (id?: string): string =>
+    (id && db.branches.find((b) => b.id === id && b.firm === user.firm)?.name) || ''
 
   return (
     <Context.Provider
@@ -683,7 +711,7 @@ function App({ children }: { children: ReactNode }) {
         db,
         user,
         page,
-        filters: readFilters(search, scope.team),
+        filters: readFilters(search, scope.team, scope.branches),
         permissions,
         allowedPages,
         dataRevision,
@@ -693,6 +721,7 @@ function App({ children }: { children: ReactNode }) {
         commit,
         toast,
         who,
+        branchName,
         establishSession,
         updateUser,
         syncFirms,

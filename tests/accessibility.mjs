@@ -101,6 +101,11 @@ try {
     await adminTab.getByRole('dialog').getByRole('button', { name: 'Log out', exact: true }).click()
     await adminCtx.close()
 
+    await navigate('Branches')
+    await analyze(theme, 'Branches')
+    await page.getByRole('button', { name: 'Add branch', exact: true }).first().click()
+    await scanDialog(theme, 'Branch form')
+
     await navigate('Settings')
     await analyze(theme, 'Settings')
     await navigate('Dashboard')
