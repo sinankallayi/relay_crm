@@ -31,7 +31,6 @@ export class ApiError extends Error {
 let memoryAccessToken = ''
 let memoryRefreshToken = ''
 let revocationHandler: ((code: string, message: string) => void) | null = null
-let inflightRefresh: Promise<boolean> | null = null
 
 export function onSessionRevoked(handler: ((code: string, message: string) => void) | null) {
   revocationHandler = handler
@@ -91,6 +90,8 @@ export function normalizeUser(raw: unknown): User {
   const firmId = String(r.firmId ?? r.firm_id ?? r.firm ?? '')
   const id = String(r.id ?? '')
   const serverBranch = String(r.branchId ?? r.branch_id ?? r.branch ?? '')
+  const mgrObj = isRecord(r.manager) ? r.manager : null
+  const mgrNameRaw = r.managerName ?? r.manager_name ?? mgrObj?.name
   return {
     id,
     firm: firmId,
@@ -98,7 +99,8 @@ export function normalizeUser(raw: unknown): User {
     name: String(r.name ?? ''),
     email: String(r.email ?? ''),
     role: (r.role as Role) || 'Sales Executive',
-    manager: String(r.managerId ?? r.manager_id ?? r.manager ?? ''),
+    manager: String(r.managerId ?? r.manager_id ?? (mgrObj ? mgrObj.id : r.manager) ?? ''),
+    managerName: typeof mgrNameRaw === 'string' && mgrNameRaw ? mgrNameRaw : undefined,
     active: r.active !== false,
     photo: typeof r.photo === 'number' ? r.photo : undefined,
     avatarUrl: typeof avatar === 'string' && avatar ? avatar : undefined,
@@ -239,7 +241,9 @@ async function parseErrorResponse(res: Response): Promise<ApiError> {
   return new ApiError(res.status, 'HTTP_' + res.status, 'Request failed (' + res.status + ').')
 }
 
-async function tryRefreshTokens(): Promise<boolean> {
+let inflightRefresh: Promise<{ ok: boolean; error?: ApiError }> | null = null
+
+async function tryRefreshTokens(): Promise<{ ok: boolean; error?: ApiError }> {
   if (inflightRefresh) return inflightRefresh
   inflightRefresh = (async () => {
     try {
@@ -251,8 +255,9 @@ async function tryRefreshTokens(): Promise<boolean> {
         body: JSON.stringify(rt ? { refreshToken: rt } : {}),
       })
       if (!res.ok) {
+        const refreshErr = await parseErrorResponse(res)
         clearTokens()
-        return false
+        return { ok: false, error: refreshErr }
       }
       const data = await res.json().catch(() => ({}))
       if (isRecord(data)) {
@@ -261,9 +266,9 @@ async function tryRefreshTokens(): Promise<boolean> {
           typeof data.refreshToken === 'string' ? data.refreshToken : undefined,
         )
       }
-      return true
+      return { ok: true }
     } catch {
-      return false
+      return { ok: false }
     } finally {
       inflightRefresh = null
     }
@@ -319,9 +324,10 @@ async function apiRequest<T = unknown>(path: string, options: RequestOptions = {
     )
   }
 
+  let refreshRevocation: ApiError | undefined
   if (res.status === 401 && !skipRefresh) {
     const refreshed = await tryRefreshTokens()
-    if (refreshed) {
+    if (refreshed.ok) {
       try {
         res = await execute()
       } catch {
@@ -331,11 +337,16 @@ async function apiRequest<T = unknown>(path: string, options: RequestOptions = {
           'Unable to reach Relay server. Check your connection and try again.',
         )
       }
+    } else if (
+      refreshed.error &&
+      (refreshed.error.code === 'FIRM_SUSPENDED' || refreshed.error.code === 'ACCOUNT_INACTIVE')
+    ) {
+      refreshRevocation = refreshed.error
     }
   }
 
   if (!res.ok) {
-    const err = await parseErrorResponse(res)
+    const err = refreshRevocation || (await parseErrorResponse(res))
     if (
       !suppressRevoke &&
       (err.code === 'FIRM_SUSPENDED' ||

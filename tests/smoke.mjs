@@ -249,6 +249,19 @@ try {
   assert.equal(await p.locator('aside .navItem').filter({ hasText: 'Team' }).count(), 0)
   await visit('Follow-ups')
   await p.locator('.tabs button').filter({ hasText: 'Upcoming' }).click()
+  assert.equal(
+    await p.getByRole('link', { name: 'Phone call Alia Customer' }).getAttribute('href'),
+    'tel:9876543210',
+  )
+  assert.equal(
+    await p.getByRole('link', { name: 'WhatsApp Alia Customer' }).getAttribute('href'),
+    'https://wa.me/919876543210',
+  )
+  assert.equal(
+    await p.getByRole('link', { name: 'Meet Alia Customer' }).getAttribute('href'),
+    'https://meet.google.com/new',
+  )
+  assert.equal(await p.getByRole('button', { name: 'Email Alia Customer' }).count(), 1)
   await click('Complete')
   await dialog.getByLabel('Lead status', { exact: true }).selectOption('Converted')
   await click('Complete follow-up', dialog)

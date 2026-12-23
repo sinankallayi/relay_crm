@@ -421,7 +421,7 @@ export function SignIn({ error: initial = '' }: { error?: string }) {
 }
 
 export function GlobalSearch() {
-  const { admin, firm, db, branches, leads, user, team, open, pages, go, syncFirms } = useApp()
+  const { admin, firm, manager, db, branches, leads, user, team, open, pages, go, syncFirms } = useApp()
   const [query, set] = useState('')
   const [remoteFirms, setRemoteFirms] = useState<Firm[] | null>(null)
 
@@ -492,7 +492,15 @@ export function GlobalSearch() {
           value={query}
           set={set}
           focus
-          placeholder={admin ? 'Search firms and pages…' : 'Search leads, branches, team and pages…'}
+          placeholder={
+            admin
+              ? 'Search firms and pages…'
+              : firm
+                ? 'Search leads, branches, team and pages…'
+                : manager
+                  ? 'Search leads, team and pages…'
+                  : 'Search leads and pages…'
+          }
         />
         {results.map((r, i) => (
           <button key={i} className="picker" onClick={r.run}>

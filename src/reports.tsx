@@ -206,7 +206,7 @@ export function Dashboard() {
   )
 }
 export function Reports() {
-  const { leads, team, branches, user, go, firm, who, branchName, filters, open } = useApp()
+  const { leads, team, branches, user, go, firm, manager, who, branchName, filters, open } = useApp()
   const [days, set] = useState(30)
   const [owner, o] = useState('')
   const [branch, setBranch] = useState(filters.branch || '')
@@ -248,7 +248,7 @@ export function Reports() {
         m.u.name,
         m.u.role,
         branchName(m.u.branch),
-        who(m.u.manager)?.name || 'Firm',
+        m.u.managerName || who(m.u.manager)?.name || (m.u.manager ? 'Manager' : 'Firm'),
         ...m.values,
       ]),
     ])
@@ -305,7 +305,7 @@ export function Reports() {
           </div>
         </section>
       )}
-      {firm && !owner && !branch && !!branches.length && (
+      {((firm && !!branches.length) || (manager && branches.length > 1)) && !owner && !branch && (
         <section className="card padding">
           <h2>Performance by branch</h2>
           {branches.map((b) => {

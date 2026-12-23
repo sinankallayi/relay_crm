@@ -44,6 +44,7 @@ export interface User {
   email: string
   role: Role
   manager: string
+  managerName?: string
   active: boolean
   photo?: number
   avatarUrl?: string
@@ -150,7 +151,11 @@ export const forUser = (db: Data, user: User) => {
     ? []
     : db.branches.filter(
         (b) =>
-          b.firm === user.firm && (firm || b.id === user.branch || team.some((u) => u.branch === b.id)),
+          b.firm === user.firm &&
+          (firm ||
+            b.id === user.branch ||
+            team.some((u) => u.branch === b.id) ||
+            leads.some((l) => l.branch === b.id)),
       )
   const pages: Page[] = admin
     ? ['Dashboard', 'Firms', 'Reports', 'Activity']

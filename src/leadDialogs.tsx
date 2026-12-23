@@ -245,23 +245,30 @@ export function LeadForm({ lead }: { lead?: Lead }) {
     try {
       const resolvedBranch =
         clean.branch || team.find((t) => t.id === clean.owner)?.branch || branchChoices[0]?.id || ''
-      const payload = {
+      const basePayload = {
         firmId: user.firm,
-        branchId: resolvedBranch,
         name: clean.name,
         company: clean.company,
         phone: clean.phone,
         email: clean.email,
         source: clean.source,
         stage: clean.stage,
-        ownerId: clean.owner,
         notes: clean.notes,
         due: clean.due,
         time: clean.time,
         channel: clean.channel,
         reminder: clean.reminder,
       }
-      const saved = lead ? await updateCrmLead(lead.id, payload) : await createCrmLead(payload)
+      const saved = lead
+        ? await updateCrmLead(lead.id, {
+            ...basePayload,
+            ...(firm || manager ? { branchId: resolvedBranch, ownerId: clean.owner } : {}),
+          })
+        : await createCrmLead({
+            ...basePayload,
+            branchId: resolvedBranch,
+            ownerId: clean.owner,
+          })
       const normalized = {
         ...saved,
         firm: saved.firm || user.firm,

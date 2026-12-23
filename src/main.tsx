@@ -525,10 +525,34 @@ function App({ children }: { children: ReactNode }) {
   )
 
   const updateUser = useCallback((updated: User) => {
-    setSessionUser(updated)
+    setSessionUser((prev) =>
+      prev
+        ? {
+            ...prev,
+            ...updated,
+            firm: updated.firm || prev.firm,
+            branch: updated.branch ?? prev.branch,
+            manager: updated.manager || prev.manager,
+            managerName: updated.managerName ?? prev.managerName,
+          }
+        : updated,
+    )
     setDb((prev) => {
       const nextUsers = [...prev.users]
-      replaceById(nextUsers, updated)
+      const existing = nextUsers.find((u) => u.id === updated.id)
+      replaceById(
+        nextUsers,
+        existing
+          ? {
+              ...existing,
+              ...updated,
+              firm: updated.firm || existing.firm,
+              branch: updated.branch ?? existing.branch,
+              manager: updated.manager || existing.manager,
+              managerName: updated.managerName ?? existing.managerName,
+            }
+          : updated,
+      )
       return { ...prev, users: nextUsers }
     })
   }, [])

@@ -186,7 +186,7 @@ export function MemberDetails({ member: m }: { member: User }) {
   const [total, won, pending, converted] = stats(
     leads.filter((l) => l.owner === m.id || who(l.owner)?.manager === m.id),
   )
-  const max = m.role === 'Manager' ? org!.managers : org!.sales
+  const max = (m.role === 'Manager' ? org?.managers : org?.sales) ?? 0
   const full = !m.active && usage(db, m.firm, m.role, org) >= max
   function toggle() {
     const nextActive = !m.active
@@ -265,7 +265,7 @@ export function MemberDetails({ member: m }: { member: User }) {
             ))}
           </div>
         )}
-        {full && (
+        {firm && full && (
           <p>All seats for this role are in use or disabled. Update capacity before reactivating.</p>
         )}
         <div className="actions wrap">

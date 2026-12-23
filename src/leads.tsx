@@ -14,6 +14,7 @@ import {
   Plus,
   SquarePen,
   UsersRound,
+  Video,
 } from 'lucide-react'
 import { matchBranch, useApp } from './context'
 import { BranchFilter } from './branches'
@@ -327,8 +328,31 @@ export function Leads() {
     </>
   )
 }
+function dialHref(phone: string): string {
+  const trimmed = phone.trim()
+  const digits = trimmed.replace(/\D/g, '')
+  if (!digits) return 'tel:'
+  return 'tel:' + (trimmed.startsWith('+') ? '+' + digits : digits)
+}
+
+function whatsappHref(phone: string): string {
+  const trimmed = phone.trim()
+  const digits = trimmed.replace(/\D/g, '')
+  if (!digits) return 'https://wa.me/'
+  if (trimmed.startsWith('+')) return 'https://wa.me/' + digits
+  if (digits.length === 10) return 'https://wa.me/91' + digits
+  if (digits.length === 11 && digits.startsWith('0')) return 'https://wa.me/91' + digits.slice(1)
+  return 'https://wa.me/' + digits
+}
+
+function emailHref(email: string, firmName?: string): string {
+  const clean = email.trim()
+  const subject = encodeURIComponent('Follow-up' + (firmName ? ' from ' + firmName : ''))
+  return 'mailto:' + encodeURIComponent(clean) + '?subject=' + subject
+}
+
 export function FollowUps() {
-  const { filters, open, who, branchName, now, leads } = useApp()
+  const { filters, open, who, branchName, now, leads, org, toast } = useApp()
   const {
     query,
     setQ,
@@ -432,6 +456,59 @@ export function FollowUps() {
                 </small>
               </div>
               <div className="actions">
+                <div className="followDirect" role="group" aria-label={'Direct contact for ' + l.name}>
+                  <a
+                    className={'iconBtn directBtn' + (l.channel === 'Phone call' ? ' preferred' : '')}
+                    href={dialHref(l.phone)}
+                    aria-label={'Phone call ' + l.name}
+                    title={'Phone call · ' + l.phone}
+                  >
+                    <Phone size={16} />
+                  </a>
+                  <a
+                    className={'iconBtn directBtn' + (l.channel === 'WhatsApp' ? ' preferred' : '')}
+                    href={whatsappHref(l.phone)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={'WhatsApp ' + l.name}
+                    title={'WhatsApp · ' + l.phone}
+                  >
+                    <MessageCircle size={16} />
+                  </a>
+                  <a
+                    className={'iconBtn directBtn' + (l.channel === 'Meeting' ? ' preferred' : '')}
+                    href="https://meet.google.com/new"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={'Meet ' + l.name}
+                    title="Start Google Meet"
+                  >
+                    <Video size={16} />
+                  </a>
+                  {l.email.trim() ? (
+                    <a
+                      className={'iconBtn directBtn' + (l.channel === 'Email' ? ' preferred' : '')}
+                      href={emailHref(l.email, org?.name)}
+                      aria-label={'Email ' + l.name}
+                      title={'Email · ' + l.email}
+                    >
+                      <Mail size={16} />
+                    </a>
+                  ) : (
+                    <button
+                      type="button"
+                      className={'iconBtn directBtn' + (l.channel === 'Email' ? ' preferred' : '')}
+                      aria-label={'Email ' + l.name}
+                      title={'Add email address for ' + l.name}
+                      onClick={() => {
+                        toast('Add an email address for ' + l.name + ' first.', true)
+                        open({ type: 'editLead', id: l.id })
+                      }}
+                    >
+                      <Mail size={16} />
+                    </button>
+                  )}
+                </div>
                 <IconButton
                   label="Reschedule"
                   icon={CalendarClock}

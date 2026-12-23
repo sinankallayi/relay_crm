@@ -42,10 +42,12 @@ try {
     await waitForRoute(page, name)
   }
 
-  // Create one lead in-session so chart tooltip and lead details dialog are also scanned
+  // Create one lead with email & follow-up so chart tooltip, lead details, and follow-up row direct actions are scanned
   await page.getByRole('button', { name: 'Add lead', exact: true }).click()
   await dialog.getByLabel('Full name *', { exact: true }).fill('Aditya Sharma')
   await dialog.getByLabel('Phone number *', { exact: true }).fill('9876543210')
+  await dialog.getByLabel('Email', { exact: true }).fill('aditya@example.com')
+  await dialog.getByLabel('Schedule a follow-up').check()
   await dialog.getByRole('button', { name: 'Add lead', exact: true }).click()
   await dialog.waitFor({ state: 'hidden' })
 
@@ -113,6 +115,10 @@ try {
     await analyze(theme, 'Mobile dashboard')
     for (const name of ['Leads', 'Follow-ups', 'Team']) {
       await navigate(name, true)
+      if (name === 'Follow-ups') {
+        await page.locator('.tabs button').filter({ hasText: /^All/ }).click()
+        await page.locator('.followRow').first().waitFor()
+      }
       await analyze(theme, 'Mobile ' + name)
     }
     await page.locator('.bottomNav').getByRole('button', { name: 'More' }).click()

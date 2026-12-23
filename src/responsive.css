@@ -1320,6 +1320,76 @@ button.event:hover {
     flex-wrap: wrap;
   }
 }
+.followDirect {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding-right: 7px;
+  margin-right: 2px;
+  border-right: 1px solid var(--hair);
+}
+.directBtn {
+  text-decoration: none;
+  border: 1px solid var(--edge);
+  background: var(--control);
+  color: var(--text);
+  box-shadow: var(--soft-shadow);
+  transition:
+    background-color 0.16s ease,
+    border-color 0.16s ease,
+    color 0.16s ease,
+    transform 0.16s ease;
+}
+.directBtn:hover {
+  background: var(--control-hover);
+  border-color: var(--edge-hover);
+  color: var(--ink);
+}
+.directBtn.preferred {
+  background: var(--dusk);
+  color: var(--action);
+  border-color: color-mix(in srgb, var(--focus) 32%, var(--edge));
+}
+.directBtn.preferred:hover {
+  background: var(--dusk);
+  border-color: color-mix(in srgb, var(--focus) 48%, var(--edge));
+  color: var(--ink);
+}
+@media (max-width: 900px) {
+  .followRow {
+    grid-template-columns: 1fr auto;
+    gap: 11px 13px;
+  }
+  .followRow .method {
+    justify-self: end;
+  }
+  .followRow .actions {
+    grid-column: 1 / -1;
+    width: 100%;
+    justify-self: stretch;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 670px) {
+  .followRow .actions {
+    justify-content: space-between;
+    padding-top: 2px;
+  }
+  .followDirect {
+    gap: 4px;
+    padding-right: 0;
+    margin-right: 0;
+    border-right: 0;
+  }
+  .followRow .iconBtn {
+    width: 31px;
+    height: 31px;
+  }
+  .followRow .btn {
+    height: 31px;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
