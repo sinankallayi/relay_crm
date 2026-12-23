@@ -10,12 +10,15 @@ import {
   ArrowLeft,
   ArrowRight,
   Bell,
+  Check,
   ChevronRight,
+  Copy,
   Download,
   LockKeyhole,
   LogOut,
   Mail,
   Search,
+  Sparkles,
 } from 'lucide-react'
 import { day, dueAt, relativeDate, timeText, type Firm } from './model'
 import { useApp } from './context'
@@ -43,28 +46,76 @@ import {
 import { Capacity } from './team'
 import { ThemeSettings, ThemeToggle } from './appearance'
 
+export const CURRENT_SHELL_VERSION = '4.0.0'
+const INSTALLED_SHELL_KEY = 'relay-installed-shell'
+const SNOOZED_SHELL_KEY = 'relay-snoozed-shell'
+const DEFAULT_UPDATE_NOTE = 'Upgraded app icon, luxury launch screen and full-screen mobile display.'
+
+let latestKnownShellVersion = CURRENT_SHELL_VERSION
+
+function markShellInstalled(version = latestKnownShellVersion) {
+  if (typeof window === 'undefined') return
+  try {
+    localStorage.setItem(INSTALLED_SHELL_KEY, version)
+    sessionStorage.removeItem(SNOOZED_SHELL_KEY)
+  } catch {}
+}
+
+function isStandalonePwa(): boolean {
+  if (typeof window === 'undefined') return false
+  const nav = navigator as Navigator & { standalone?: boolean }
+  return (
+    window.matchMedia('(display-mode: standalone)').matches ||
+    window.matchMedia('(display-mode: fullscreen)').matches ||
+    nav.standalone === true
+  )
+}
+
+async function hasLegacyClientFootprint(): Promise<boolean> {
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i)
+      if (k && k.startsWith('relay')) return true
+    }
+  } catch {}
+  try {
+    if ('caches' in window) {
+      const keys = await caches.keys()
+      if (keys.some((k) => k.startsWith('relay-shell-') && k !== 'relay-shell-v4')) return true
+    }
+  } catch {}
+  return false
+}
+
 interface InstallPrompt extends Event {
   prompt: () => Promise<void>
   userChoice: Promise<{ outcome: string }>
 }
 let installPrompt: InstallPrompt | undefined
-if (typeof window !== 'undefined')
+if (typeof window !== 'undefined') {
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault()
     installPrompt = e as InstallPrompt
   })
+  window.addEventListener('appinstalled', () => {
+    markShellInstalled()
+  })
+}
 
 export function Install() {
   const { toast } = useApp()
   const [ready, setReady] = useState(!!installPrompt)
-  const installed = window.matchMedia('(display-mode: standalone)').matches
+  const installed = isStandalonePwa()
   async function add() {
     if (!installPrompt) return
     await installPrompt.prompt()
     const { outcome } = await installPrompt.userChoice
     installPrompt = undefined
     setReady(false)
-    if (outcome === 'accepted') toast('Installation started')
+    if (outcome === 'accepted') {
+      markShellInstalled()
+      toast('Installation started')
+    }
   }
   return (
     <Modal title="Install Relay" sub="Open your workspace from the home screen.">
@@ -89,6 +140,177 @@ export function Install() {
             <p>Use a secure HTTPS address or localhost to install Relay on your device.</p>
           </>
         )}
+      </div>
+    </Modal>
+  )
+}
+
+export function AppUpdatePrompt({ activeDialog }: { activeDialog: boolean }) {
+  const { toast } = useApp()
+  const [update, setUpdate] = useState<{ version: string; highlights: string } | null>(null)
+  const [copied, setCopied] = useState(false)
+
+  useEffect(() => {
+    let mounted = true
+
+    async function checkAppShellVersion() {
+      let targetVersion = CURRENT_SHELL_VERSION
+      let highlights = DEFAULT_UPDATE_NOTE
+
+      try {
+        const res = await fetch('/version.json?t=' + Date.now(), { cache: 'no-store' })
+        if (res.ok) {
+          const data = (await res.json()) as { shellVersion?: string; highlights?: string }
+          if (typeof data.shellVersion === 'string' && data.shellVersion.trim()) {
+            targetVersion = data.shellVersion.trim()
+          }
+          if (typeof data.highlights === 'string' && data.highlights.trim()) {
+            highlights = data.highlights.trim()
+          }
+        }
+      } catch {}
+
+      latestKnownShellVersion = targetVersion
+      if (!mounted || !isStandalonePwa()) return
+
+      let stored: string | null = null
+      let snoozed: string | null = null
+      try {
+        stored = localStorage.getItem(INSTALLED_SHELL_KEY)
+        snoozed = sessionStorage.getItem(SNOOZED_SHELL_KEY)
+      } catch {}
+
+      if (stored === targetVersion || snoozed === targetVersion) {
+        if (mounted) setUpdate(null)
+        return
+      }
+
+      const isIos = /\b(iPad|iPhone|iPod)\b/i.test(navigator.userAgent)
+      if (isIos && !stored) {
+        const legacy = await hasLegacyClientFootprint()
+        if (!mounted) return
+        if (!legacy) {
+          markShellInstalled(targetVersion)
+          return
+        }
+      }
+
+      if (mounted) setUpdate({ version: targetVersion, highlights })
+    }
+
+    void checkAppShellVersion()
+    function onVisible() {
+      if (document.visibilityState === 'visible') void checkAppShellVersion()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      mounted = false
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [])
+
+  if (!update || activeDialog) return null
+
+  const origin = typeof window !== 'undefined' ? window.location.origin : ''
+  const isIos = typeof navigator !== 'undefined' && /\b(iPad|iPhone|iPod)\b/i.test(navigator.userAgent)
+
+  function snooze() {
+    if (!update) return
+    try {
+      sessionStorage.setItem(SNOOZED_SHELL_KEY, update.version)
+    } catch {}
+    setUpdate(null)
+  }
+
+  function confirmReinstalled() {
+    if (!update) return
+    markShellInstalled(update.version)
+    setUpdate(null)
+    toast('Relay app marked as up to date')
+  }
+
+  async function copyWebsiteUrl() {
+    try {
+      await navigator.clipboard.writeText(origin)
+      setCopied(true)
+      toast('Website link copied — open ' + (isIos ? 'Safari' : 'Chrome') + ' to reinstall')
+      window.setTimeout(() => setCopied(false), 3000)
+    } catch {
+      toast('Visit ' + origin + ' in ' + (isIos ? 'Safari' : 'Chrome') + ' to reinstall')
+    }
+  }
+
+  return (
+    <Modal
+      title="New app update available"
+      sub="Reinstall Relay once through your browser to get the upgraded mobile experience."
+      close={snooze}
+    >
+      <div className="modalBody stack">
+        <div className="updateHero">
+          <span className="updateEmblem" aria-hidden="true">
+            <img src="/icon-192.png" alt="" />
+          </span>
+          <div className="updateHeroText">
+            <span className="updatePill">
+              <Sparkles size={12} />
+              Update v{update.version}
+            </span>
+            <strong>Relay mobile shell upgraded</strong>
+            <p>{update.highlights}</p>
+          </div>
+        </div>
+
+        <ol className="updateSteps">
+          <li>
+            <span className="stepNum" aria-hidden="true">
+              1
+            </span>
+            <div>
+              <strong>Uninstall this old app</strong>
+              <p>Remove the existing Relay icon from your phone’s home screen.</p>
+            </div>
+          </li>
+          <li>
+            <span className="stepNum" aria-hidden="true">
+              2
+            </span>
+            <div>
+              <strong>Open website in {isIos ? 'Safari' : 'Chrome'}</strong>
+              <p className="updateUrl">{origin}</p>
+            </div>
+          </li>
+          <li>
+            <span className="stepNum" aria-hidden="true">
+              3
+            </span>
+            <div>
+              <strong>Install the latest version</strong>
+              <p>
+                {isIos
+                  ? 'Tap Share in Safari and choose Add to Home Screen.'
+                  : 'Tap Install app from the menu (or Add to Home screen in Chrome).'}
+              </p>
+            </div>
+          </li>
+        </ol>
+
+        <div className="updateFoot between">
+          <button type="button" className="link" onClick={confirmReinstalled}>
+            Already reinstalled
+          </button>
+          <div className="actions">
+            <Button onClick={snooze}>Later</Button>
+            <Button
+              data-focus
+              variant="primary"
+              icon={copied ? Check : Copy}
+              onClick={() => void copyWebsiteUrl()}
+            >
+              {copied ? 'Link copied' : 'Copy website link'}
+            </Button>
+          </div>
+        </div>
       </div>
     </Modal>
   )

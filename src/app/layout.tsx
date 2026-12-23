@@ -27,8 +27,19 @@ export const metadata: Metadata = {
   description: 'Manage your leads, team and follow-ups in Relay.',
   applicationName: 'Relay CRM',
   manifest: '/manifest.webmanifest',
-  icons: { icon: '/relay.svg', apple: '/icon-192.png' },
-  appleWebApp: { capable: true, title: 'Relay', statusBarStyle: 'default' },
+  icons: {
+    icon: [
+      { url: '/relay.svg', type: 'image/svg+xml' },
+      { url: '/icon-192.png', sizes: '192x192', type: 'image/png' },
+    ],
+    apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
+  },
+  appleWebApp: {
+    capable: true,
+    title: 'Relay',
+    statusBarStyle: 'default',
+    startupImage: ['/apple-splash.png'],
+  },
 }
 
 export const viewport: Viewport = {

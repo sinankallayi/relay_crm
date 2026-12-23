@@ -405,33 +405,117 @@ button.event:hover {
 .errorToast svg {
   color: var(--toast-error);
 }
-.skeleton {
+.appSplash {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 20px;
-  padding: 5vw;
+  place-items: center;
+  padding: 24px 24px calc(24px + env(safe-area-inset-bottom));
+  background:
+    radial-gradient(340px 300px at 50% 44%, #c99a5b24 0%, #5a3c2b12 48%, transparent 100%),
+    linear-gradient(180deg, #191310 0%, #16110f 55%, #110c0a 100%);
+  color: #f8f2ec;
 }
-.skeleton > div {
-  border-radius: 16px;
-  height: 155px;
-  background: var(--skeleton);
-  animation: ghost 1s infinite alternate ease;
+.splashCore {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  animation: appear 0.24s ease-out;
 }
-.skeleton > div:first-child {
-  grid-column: 1/-1;
-  height: 60px;
-  width: 45%;
+.splashEmblemWrap {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 96px;
+  height: 96px;
 }
-.skeleton > div:nth-last-child(-n + 3) {
-  grid-column: span 2;
-  height: 300px;
+.splashHalo {
+  position: absolute;
+  inset: -8px;
+  border-radius: 32px;
+  border: 1px solid #f4dfb826;
+  background: radial-gradient(circle, #e8c6881f 0%, transparent 72%);
+  animation: splashPulse 2.2s ease-in-out infinite;
 }
-.skeleton > div:last-child {
-  grid-column: 1/-1;
+.splashEmblem {
+  position: relative;
+  width: 82px;
+  height: 82px;
+  border-radius: 23px;
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(120% 95% at 24% 14%, #f6e2be3d 0%, transparent 56%),
+    linear-gradient(155deg, #6b4835 0%, #382319 52%, #1b100c 100%);
+  border: 1px solid #f6e3c047;
+  box-shadow:
+    0 22px 48px -8px #060302b8,
+    0 4px 12px #00000070,
+    inset 0 1px 0 #fff7e84d;
 }
-@keyframes ghost {
-  to {
-    opacity: 0.4;
+.splashEmblem svg {
+  width: 48px;
+  height: 48px;
+  filter: drop-shadow(0 2px 4px #0b060485);
+}
+.splashWordmark {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+}
+.splashWordmark strong {
+  font-family: var(--font-display), var(--font-body), sans-serif;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.9px;
+  line-height: 1.1;
+  color: #fbf5ee;
+}
+.splashWordmark span {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 2.4px;
+  text-transform: uppercase;
+  color: #dfc398;
+  opacity: 0.86;
+}
+.splashTrack {
+  width: 108px;
+  height: 2.5px;
+  margin-top: 4px;
+  border-radius: 99px;
+  overflow: hidden;
+  background: #ffffff17;
+}
+.splashTrack span {
+  display: block;
+  width: 46%;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, transparent, #f4dfb8, #cfa162, transparent);
+  animation: splashGlide 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+@keyframes splashPulse {
+  0%,
+  100% {
+    transform: scale(0.97);
+    opacity: 0.65;
+  }
+  50% {
+    transform: scale(1.04);
+    opacity: 1;
+  }
+}
+@keyframes splashGlide {
+  0% {
+    transform: translateX(-115%);
+  }
+  100% {
+    transform: translateX(230%);
   }
 }
 @keyframes appear {
@@ -1388,6 +1472,137 @@ button.event:hover {
   }
   .followRow .btn {
     height: 31px;
+  }
+}
+@media (display-mode: standalone) {
+  html,
+  body {
+    overscroll-behavior-y: none;
+  }
+}
+@media (display-mode: standalone) and (max-width: 670px) {
+  html:has(.bottomNav) {
+    background-color: #16110f;
+  }
+}
+.updateHero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--dusk);
+  border: 1px solid color-mix(in srgb, var(--focus) 26%, var(--edge));
+}
+.updateEmblem {
+  width: 52px;
+  height: 52px;
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+.updateEmblem img {
+  width: 52px;
+  height: 52px;
+  display: block;
+}
+.updateHeroText {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.updateHeroText strong {
+  font-size: 14.5px;
+  color: var(--ink);
+}
+.updateHeroText p {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text);
+}
+.updatePill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  padding: 2px 8px;
+  margin-bottom: 2px;
+  border-radius: 99px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  background: var(--control);
+  color: var(--action);
+  border: 1px solid color-mix(in srgb, var(--focus) 24%, var(--edge));
+}
+.updateSteps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.updateSteps li {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 11px 13px;
+  border-radius: 12px;
+  background: var(--control);
+  border: 1px solid var(--hair);
+}
+.stepNum {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  margin-top: 1px;
+  border-radius: 99px;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 700;
+  background: var(--dusk);
+  color: var(--action);
+  border: 1px solid color-mix(in srgb, var(--focus) 26%, var(--edge));
+}
+.updateSteps strong {
+  display: block;
+  font-size: 13.5px;
+  color: var(--ink);
+  margin-bottom: 2px;
+}
+.updateSteps p {
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.updateUrl {
+  font-weight: 600;
+  color: var(--action);
+  word-break: break-all;
+}
+.updateFoot {
+  padding-top: 6px;
+  border-top: 1px solid var(--hair);
+  gap: 12px;
+  flex-wrap: wrap;
+}
+@media (max-width: 480px) {
+  .updateFoot {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .updateFoot .actions {
+    width: 100%;
+  }
+  .updateFoot .actions .btn {
+    flex: 1;
+  }
+  .updateFoot .link {
+    justify-content: center;
+    padding-top: 4px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

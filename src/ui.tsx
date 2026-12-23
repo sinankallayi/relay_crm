@@ -482,11 +482,41 @@ export function Menu({
 }
 export function Skeleton() {
   return (
-    <div className="skeleton" role="status" aria-label="Loading workspace">
-      <div />
-      {[1, 2, 3, 4, 5, 6, 7].map((v) => (
-        <div key={v} />
-      ))}
+    <div className="appSplash" role="status" aria-label="Loading workspace">
+      <div className="splashCore">
+        <div className="splashEmblemWrap" aria-hidden="true">
+          <span className="splashHalo" />
+          <span className="splashEmblem">
+            <svg viewBox="0 0 40 40" fill="none">
+              <defs>
+                <linearGradient
+                  id="splashGold"
+                  x1="2"
+                  y1="3"
+                  x2="36"
+                  y2="38"
+                  gradientUnits="userSpaceOnUse"
+                >
+                  <stop offset="0%" stopColor="#FFFDF8" />
+                  <stop offset="42%" stopColor="#F5E1BD" />
+                  <stop offset="100%" stopColor="#C99A5B" />
+                </linearGradient>
+              </defs>
+              <g transform="translate(4.9 4.6) scale(.78)" fill="url(#splashGold)">
+                <path d="M9 3h18.4C35 3 39 7 37.3 13.4c-1.3 5.4-5.4 9.2-11 10.3L34 37H22.2L12 17.3h12.5c2.1 0 3.7-1.3 4-3.2.3-1.9-1.1-3-3-3H3L9 3Z" />
+                <path d="m7.2 17.3 6.4 12.6L11 37H.8l6.4-19.7Z" />
+              </g>
+            </svg>
+          </span>
+        </div>
+        <div className="splashWordmark" aria-hidden="true">
+          <strong>Relay</strong>
+          <span>Workspace CRM</span>
+        </div>
+        <div className="splashTrack" aria-hidden="true">
+          <span />
+        </div>
+      </div>
     </div>
   )
 }

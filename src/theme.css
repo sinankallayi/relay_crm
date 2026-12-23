@@ -380,7 +380,7 @@ aside .workspace {
   .bottomNav::before {
     content: '';
     position: absolute;
-    inset: 0;
+    inset: 0 0 -64px;
     z-index: -1;
     pointer-events: none;
     background: radial-gradient(150% 110% at 50% 0%, #f3ddb41c, transparent 60%), var(--glass-bottom);

@@ -68,7 +68,7 @@ import { Contact, LeadDetails, LeadForm, Schedule } from './leadDialogs'
 import { Branches as _BranchesView, BranchDetails, BranchForm } from './branches'
 import { MemberDetails, MemberForm } from './team'
 import { FirmDetails, FirmForm } from './admin'
-import { GlobalSearch, Install, Notifications, SignIn, useAlerts } from './account'
+import { AppUpdatePrompt, GlobalSearch, Install, Notifications, SignIn, useAlerts } from './account'
 import { ThemeToggle } from './appearance'
 
 const icons: Record<Page, LucideIcon> = {
@@ -655,7 +655,19 @@ function App({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (process.env.NODE_ENV !== 'production' || !('serviceWorker' in navigator)) return
-    navigator.serviceWorker.register('/sw.js').catch(() => {})
+    let activeReg: ServiceWorkerRegistration | undefined
+    navigator.serviceWorker
+      .register('/sw.js')
+      .then((reg) => {
+        activeReg = reg
+        reg.update().catch(() => {})
+      })
+      .catch(() => {})
+    function checkSw() {
+      if (document.visibilityState === 'visible') activeReg?.update().catch(() => {})
+    }
+    document.addEventListener('visibilitychange', checkSw)
+    return () => document.removeEventListener('visibilitychange', checkSw)
   }, [])
 
   useEffect(() => {
@@ -762,6 +774,7 @@ function App({ children }: { children: ReactNode }) {
         <SignIn error={error} key={error} />
       )}
       {valid && view && <Overlay key={view.type + ('id' in view ? view.id : '')} view={view} />}
+      <AppUpdatePrompt activeDialog={!!(valid && view)} />
       {notice && (
         <div role="status" className={'toast ' + (notice.error ? 'errorToast' : '')}>
           {notice.error ? <AlertCircle size={18} /> : <CheckCircle2 size={18} />}
